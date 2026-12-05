@@ -22,7 +22,7 @@ class Hotel(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     city_id: Mapped[int] = mapped_column(ForeignKey("cities.id"), index=True)
     name: Mapped[str] = mapped_column(String(255), index=True)
-    description: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
     stars: Mapped[int] = mapped_column()
     room_capacity: Mapped[int] = mapped_column()
 

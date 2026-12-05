@@ -18,9 +18,9 @@ class Activity(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     city_id: Mapped[int] = mapped_column(ForeignKey("cities.id"), index=True)
     name: Mapped[str] = mapped_column(String(255), index=True)
-    description: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(100), index=True)
-    target_audience: Mapped[str] = mapped_column(String(100), index=True)
+    target_audience: Mapped[str] = mapped_column(Text)
 
     city: Mapped[City] = relationship(back_populates="activities")
     availabilities: Mapped[list[ActivityAvailability]] = relationship(
