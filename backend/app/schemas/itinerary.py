@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from app.schemas.semantic import RetrievedActivity
+
 
 class ProposalModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -92,6 +94,8 @@ class ItineraryProposal(ProposalModel):
     costs: CostBreakdown
     relevant_activity_days: int
     activity_variety: int
+    relevance_score: Decimal = Decimal("0")
+    repetition_penalty: Decimal = Decimal("0")
 
 
 FailureCode = Literal[
@@ -111,6 +115,12 @@ class SearchDiagnostics(ProposalModel):
     hotel_combinations_considered: int = 0
     combination_limit_reached: bool = False
     activity_search_pruned: bool = False
+    semantic_status: Literal["not_requested", "applied", "fallback"] = "not_requested"
+    semantic_candidates: int = 0
+    semantic_matches: int = 0
+    semantic_fallback_reason: Literal["index_unavailable", "incompatible_index", "incomplete_index", "embedding_error"] | None = None
+    proposal_candidates_retained: int = 0
+    proposal_diversified: bool = False
 
 
 class PlanningResult(ProposalModel):
@@ -118,3 +128,4 @@ class PlanningResult(ProposalModel):
     issues: list[PlanningIssue] = Field(default_factory=list)
     diagnostics: SearchDiagnostics = Field(default_factory=SearchDiagnostics)
     synthetic_catalog: bool = True
+    retrieved_activities: list[RetrievedActivity] = Field(default_factory=list)

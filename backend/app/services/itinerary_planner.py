@@ -31,11 +31,7 @@ RelevanceScorer = Callable[[ActivitySlotData, TravelPreferences], Decimal]
 
 
 def category_relevance(activity: ActivitySlotData, preferences: TravelPreferences) -> Decimal:
-    """Replaceable relevance hook; positive scores count as relevant days.
-
-    A future vector scorer can be adapted here without changing repositories.
-    This version uses only category membership; no vector search is performed.
-    """
+    """Category coverage has priority over the replaceable numerical relevance score."""
     return Decimal(int(activity.category in preferences.activity_preferences))
 
 
@@ -57,12 +53,26 @@ class PlannerConfig:
     max_flight_pairs: int = 2000
     max_hotel_combinations: int = 10000
     activity_beam_width: int = 64
+    repeat_activity_penalty: Decimal = Decimal("0.15")
+    diversify_proposals: bool = True
+    proposal_diversity_tolerance: Decimal = Decimal("0.10")
+    proposal_candidate_limit: int = 24
 
     def __post_init__(self) -> None:
         if self.arrival_buffer < timedelta(0) or self.departure_buffer < timedelta(0):
             raise ValueError("I margini temporali non possono essere negativi.")
         if min(self.max_flight_pairs, self.max_hotel_combinations, self.activity_beam_width) < 1:
             raise ValueError("I limiti di ricerca devono essere positivi.")
+        for field in ("repeat_activity_penalty", "proposal_diversity_tolerance"):
+            try:
+                value = Decimal(str(getattr(self, field)))
+                if not value.is_finite() or value < ZERO:
+                    raise ValueError()
+            except Exception:
+                raise ValueError("Le penalita e tolleranze devono essere finite e non negative.") from None
+            object.__setattr__(self, field, value)
+        if self.proposal_candidate_limit < 3:
+            raise ValueError("Il pool deve poter contenere almeno tre proposte.")
 
 
 @dataclass(frozen=True)
@@ -80,11 +90,14 @@ class ActivitySchedule:
     cost: Decimal = ZERO
     relevant_days: int = 0
     activity_ids: frozenset[int] = frozenset()
+    relevance_score: Decimal = ZERO
+    repetition_penalty: Decimal = ZERO
 
 
 def rank_key(proposal: ItineraryProposal) -> tuple:
     return (
-        -proposal.relevant_activity_days, -proposal.activity_variety,
+        -proposal.relevant_activity_days, -(proposal.relevance_score - proposal.repetition_penalty),
+        -proposal.activity_variety,
         proposal.costs.total, -proposal.hotel.stars,
         proposal.destination.city_id, proposal.start_date,
         proposal.outbound_flight.departure_at, proposal.outbound_flight.flight_id,
@@ -164,10 +177,11 @@ class ItineraryPlanner:
         preferences: TravelPreferences, budget: Decimal,
     ) -> tuple[ActivitySchedule | None, bool]:
         options = [tuple((slot, slot.price * preferences.travelers,
-                          self.relevance(slot, preferences) > ZERO) for slot in day) for day in daily]
+                          category_relevance(slot, preferences) > ZERO,
+                          self.relevance(slot, preferences)) for slot in day) for day in daily]
         suffix = [ZERO] * (len(options) + 1)
         for i in range(len(options) - 1, -1, -1):
-            suffix[i] = suffix[i + 1] + min(cost for _, cost, _ in options[i])
+            suffix[i] = suffix[i + 1] + min(cost for _, cost, _, _ in options[i])
         if suffix[0] > budget:
             return None, False
         states = [ActivitySchedule()]
@@ -175,18 +189,63 @@ class ItineraryPlanner:
         for i, day in enumerate(options):
             expanded = []
             for state in states:
-                for slot, price, relevant in day:
+                for slot, price, relevant, score in day:
                     if state.cost + price + suffix[i + 1] <= budget:
                         expanded.append(ActivitySchedule(
                             state.slots + (slot,), state.cost + price,
                             state.relevant_days + int(relevant),
                             state.activity_ids | {slot.activity_id},
+                            state.relevance_score + score,
+                            state.repetition_penalty + (self.config.repeat_activity_penalty
+                                if slot.activity_id in state.activity_ids else ZERO),
                         ))
-            key = lambda state: (-state.relevant_days, -len(state.activity_ids), state.cost,
+            key = lambda state: (-state.relevant_days, -(state.relevance_score - state.repetition_penalty),
+                                 -len(state.activity_ids), state.cost,
                                  tuple(slot.id for slot in state.slots))
             pruned |= len(expanded) > self.config.activity_beam_width
             states = nsmallest(self.config.activity_beam_width, expanded, key=key)
         return states[0], pruned
+
+    @staticmethod
+    def _activity_signature(proposal):
+        return frozenset(day.activity.activity_id for day in proposal.days)
+
+    def _retain_proposals(self, candidates, proposal):
+        ordered = sorted([*candidates, proposal], key=rank_key)
+        if not self.config.diversify_proposals:
+            return ordered[:3]
+        # Hotel/date variants must not fill the whole pool with one activity set.
+        counts = defaultdict(int)
+        retained = []
+        for candidate in ordered:
+            signature = self._activity_signature(candidate)
+            if counts[signature] < 3:
+                counts[signature] += 1
+                retained.append(candidate)
+            if len(retained) == self.config.proposal_candidate_limit:
+                break
+        return retained
+
+    def _diversify(self, candidates):
+        if not self.config.diversify_proposals or len(candidates) <= 3:
+            return candidates[:3]
+        remaining = list(candidates)
+        selected = [remaining.pop(0)]
+        covered = set(self._activity_signature(selected[0]))
+        while remaining and len(selected) < 3:
+            best = remaining[0]
+            margin = self.config.proposal_diversity_tolerance * len(best.days)
+            score_floor = best.relevance_score - best.repetition_penalty - margin
+            comparable = [proposal for proposal in remaining
+                          if proposal.relevant_activity_days == best.relevant_activity_days
+                          and proposal.relevance_score - proposal.repetition_penalty >= score_floor]
+            chosen = min(comparable, key=lambda proposal: (
+                -len(self._activity_signature(proposal) - covered), rank_key(proposal)))
+            selected.append(chosen)
+            covered.update(self._activity_signature(chosen))
+            remaining.remove(chosen)
+        # Stable public order still follows the same per-proposal ranking key.
+        return sorted(selected, key=rank_key)
 
     def plan(
         self, preferences: TravelPreferences, data: PlanningData, *, now: datetime | None = None,
@@ -248,13 +307,15 @@ class ItineraryPlanner:
                 proposal = self._proposal(preferences, pair, hotel, rooms, nights,
                                           flight_cost, hotel_cost, schedule)
                 self._validate(proposal, preferences)
-                best = sorted([*best, proposal], key=rank_key)[:3]
+                best = self._retain_proposals(best, proposal)
             if hotel_count == self.config.max_hotel_combinations and limited:
                 break
 
+        selected = self._diversify(best)
         diagnostics = SearchDiagnostics(
             flight_pairs_considered=pair_count, hotel_combinations_considered=hotel_count,
             combination_limit_reached=limited, activity_search_pruned=activity_pruned,
+            proposal_candidates_retained=len(best), proposal_diversified=selected != best[:3],
         )
         if limited:
             issues = [PlanningIssue(code="search_limit_reached",
@@ -270,7 +331,7 @@ class ItineraryPlanner:
         else:
             issues = [PlanningIssue(code="budget_insufficient",
                                    message="Tutte le combinazioni complete verificate superano il budget.")]
-        return PlanningResult(itineraries=best, issues=issues, diagnostics=diagnostics)
+        return PlanningResult(itineraries=selected, issues=issues, diagnostics=diagnostics)
 
     @staticmethod
     def _failure(code: str, message: str) -> PlanningResult:
@@ -318,6 +379,8 @@ class ItineraryPlanner:
             costs=CostBreakdown(flights=flight_cost, hotels=hotel_cost, activities=schedule.cost,
                                 total=total, remaining_budget=preferences.total_budget - total),
             relevant_activity_days=schedule.relevant_days, activity_variety=len(schedule.activity_ids),
+            relevance_score=schedule.relevance_score,
+            repetition_penalty=schedule.repetition_penalty,
         )
 
     def _validate(self, proposal: ItineraryProposal, preferences: TravelPreferences) -> None:

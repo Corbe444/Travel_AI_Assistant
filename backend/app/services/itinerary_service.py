@@ -1,6 +1,7 @@
 """Request validation and batched reads; transaction ownership stays with caller."""
 
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
@@ -13,24 +14,28 @@ from app.schemas.candidates import PlanningData
 from app.schemas.itinerary import PlanningIssue, PlanningResult
 from app.schemas.preferences import TravelPreferences
 from app.services.itinerary_planner import ItineraryPlanner, utc
+from app.services.semantic_search_service import SemanticSearchService
 
 
 class ItineraryService:
-    def __init__(self, session: Session, planner: ItineraryPlanner | None = None):
+    def __init__(self, session: Session, planner: ItineraryPlanner | None = None,
+                 *, semantic_search: SemanticSearchService | None = None):
         self.session = session
         self.planner = planner or ItineraryPlanner()
+        self.semantic_search = semantic_search
         self.destinations = DestinationRepository(session)
         self.flights = FlightRepository(session)
         self.hotels = HotelRepository(session)
         self.activities = ActivityRepository(session)
 
-    def generate(self, preferences: TravelPreferences, *, now: datetime | None = None) -> PlanningResult:
+    def generate(self, preferences: TravelPreferences, *, now: datetime | None = None,
+                 text_preferences: tuple[str, ...] = ()) -> PlanningResult:
         instant = utc(now if now is not None else datetime.now(timezone.utc))
         # Also prevent accidental flushing if a caller supplies a dirty session.
         with self.session.no_autoflush:
-            return self._generate(preferences, instant)
+            return self._generate(preferences, instant, text_preferences)
 
-    def _generate(self, preferences: TravelPreferences, instant: datetime) -> PlanningResult:
+    def _generate(self, preferences: TravelPreferences, instant: datetime, text_preferences=()) -> PlanningResult:
         country_id = self.destinations.country_id(preferences.country)
         if country_id is None:
             return self._failure("unknown_country", "Nazione non presente nel catalogo.")
@@ -75,7 +80,22 @@ class ItineraryService:
             destinations, flights, self.hotels.candidates(city_ids, start, end),
             self.activities.candidates(city_ids, lower, upper, preferences.travelers),
         )
-        return self.planner.plan(preferences, data, now=instant)
+        if self.semantic_search is None:
+            return self.planner.plan(preferences, data, now=instant)
+        semantic = self.semantic_search.search(preferences, data.activities, text_preferences)
+        planner = self.planner
+        if semantic.status == "applied":
+            scores = {hit.activity_id: hit.similarity for hit in semantic.hits}
+            planner = ItineraryPlanner(self.planner.config,
+                relevance=lambda activity, prefs: scores.get(activity.activity_id, Decimal("0")))
+        result = planner.plan(preferences, data, now=instant)
+        selected = {day.activity.activity_id for trip in result.itineraries for day in trip.days}
+        diagnostics = result.diagnostics.model_copy(update={
+            "semantic_status": semantic.status, "semantic_candidates": len({s.activity_id for s in data.activities}),
+            "semantic_matches": len(semantic.hits), "semantic_fallback_reason": semantic.fallback_reason,
+        })
+        return result.model_copy(update={"diagnostics": diagnostics,
+            "retrieved_activities": [hit for hit in semantic.hits if hit.activity_id in selected]})
 
     @staticmethod
     def _failure(code: str, message: str) -> PlanningResult:

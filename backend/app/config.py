@@ -1,4 +1,5 @@
 from pathlib import Path
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -10,6 +11,13 @@ class Settings(BaseSettings):
     postgres_password: str
     postgres_host: str
     postgres_port: int
+    groq_api_key: SecretStr | None = None
+    groq_model: str = "openai/gpt-oss-20b"
+    llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    chroma_persist_directory: Path = ROOT_DIR / "vector_data"
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    embedding_revision: str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+    embedding_cache_directory: Path = ROOT_DIR / ".cache" / "embedding_models"
 
     model_config = SettingsConfigDict(
         env_file=ROOT_DIR / ".env",

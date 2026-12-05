@@ -6,6 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.rag.factory import get_semantic_search
 from app.schemas.itinerary import PlanningResult
 from app.schemas.preferences import TravelPreferences
 from app.services.itinerary_service import ItineraryService
@@ -42,7 +43,7 @@ def generate_itineraries(
     db: Annotated[Session, Depends(get_db)],
 ) -> PlanningResult:
     try:
-        return ItineraryService(db).generate(preferences)
+        return ItineraryService(db, semantic_search=get_semantic_search()).generate(preferences)
     except Exception:
         # Do not put database errors, connection URLs or exception text in the response.
         raise HTTPException(

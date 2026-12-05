@@ -1,6 +1,7 @@
 # Deterministic itinerary generation
 
-Run from `backend` using the root `.venv`. No endpoint or persistence is added:
+Run from `backend` using the root `.venv`. This Python example uses category-only
+ranking. REST and manual chat also support [local semantic retrieval](../rag/README.md).
 
 ```python
 from datetime import datetime, timezone
@@ -45,13 +46,28 @@ but its ranking is heuristic rather than globally optimal. The beam can miss
 better future combinations; `activity_search_pruned` makes this visible.
 `combination_limit_reached` and a structured issue disclose truncated resource
 searches; exhaustion of a truncated search is not reported as proven lack of
-budget or inventory. Three proposals are ranked by relevant days, distinct
-activity IDs, total cost, hotel stars, then stable resource/date identifiers.
+budget or inventory. Proposals are ranked by category-relevant days,
+numerical relevance minus repetition penalty, distinct activity IDs, total cost,
+hotel stars, then stable resource/date identifiers. Each occurrence of an activity
+ID after its first costs `PlannerConfig.repeat_activity_penalty` (default 0.15).
+The same adjusted score is used in the beam and final ranking. Zero disables the
+penalty; repetitions remain eligible and category coverage always takes priority.
 Only the best activity calendar found for each flight-pair/hotel is retained.
 
+By default, up to 24 candidates are retained, with at most three per activity-ID
+set. Among candidates with equal category coverage and adjusted relevance within
+0.10 per trip day of the best remaining candidate, proposal selection prefers
+previously unseen activity IDs. No distinct-city constraint is imposed. The first
+proposal is always the best ranked; the selected three are returned in rank order.
+Configure `diversify_proposals`, `proposal_diversity_tolerance` and
+`proposal_candidate_limit` through `PlannerConfig`. This bounded heuristic can miss
+alternatives and may trade a little similarity or lower cost for variety, always
+within the original budget and hard constraints. See [details](../rag/CORRECTIONS.md).
+
 `ItineraryPlanner(relevance=...)` accepts a pure callable returning a `Decimal`;
-positive scores mark a day as relevant. The default checks category membership.
-This seam allows a future vector-score adapter without introducing RAG now.
+actual scores are summed for numerical ranking. Category-relevant days are counted
+separately and retain priority. The default checks category membership, followed by
+the soft repetition penalty; a semantic adapter supplies cached cosine similarities.
 
 Tests (integration requires the existing seeded PostgreSQL database):
 

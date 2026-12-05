@@ -52,7 +52,7 @@ def test_generation_uses_validated_preferences_and_injected_session(api):
     response = client.post(URL, json=REQUEST)
     assert response.status_code == 200
     assert PlanningResult.model_validate(response.json()) == service.generate.return_value
-    factory.assert_called_once_with(session)
+    factory.assert_called_once_with(session, semantic_search=itineraries.get_semantic_search())
     service.generate.assert_called_once_with(TravelPreferences(**REQUEST))
     prefs = service.generate.call_args.args[0]
     assert prefs.country == "IT" and prefs.departure_airport == "MXP"
@@ -143,6 +143,8 @@ def test_endpoint_generates_complete_proposals_with_read_only_database(monkeypat
             return super().generate(preferences, now=datetime(2026, 12, 1, tzinfo=timezone.utc))
 
     monkeypatch.setattr(itineraries, "ItineraryService", FixedClockService)
+    # This HTTP/database test intentionally keeps embeddings offline and disabled.
+    monkeypatch.setattr(itineraries, "get_semantic_search", lambda: None)
     statements = []
 
     def observe(connection, cursor, statement, parameters, context, executemany):
