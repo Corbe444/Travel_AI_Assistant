@@ -6,6 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.dependencies.auth import get_current_user
 from app.rag.factory import get_semantic_search
 from app.schemas.itinerary import PlanningResult
 from app.schemas.preferences import TravelPreferences
@@ -19,14 +20,17 @@ router = APIRouter(prefix="/api/v1/itineraries", tags=["Itineraries"])
     response_model=PlanningResult,
     status_code=200,
     summary="Genera itinerari personalizzati",
+    dependencies=[Depends(get_current_user)],
     description=(
         "Genera fino a tre proposte dal catalogo sintetico, senza salvare itinerari "
         "o modificare le disponibilita. Se non esistono proposte, restituisce HTTP 200 "
         "con itineraries vuoto e cause strutturate in issues. "
         "L'istante corrente viene determinato dal server. "
-        "Endpoint temporaneamente senza autenticazione per lo sviluppo locale."
+        "Richiede un access token Bearer ottenuto tramite login."
     ),
-    responses={500: {"description": "Errore interno; dettagli tecnici non esposti."}},
+    responses={401: {"description": "Bearer Token assente o non valido."},
+               503: {"description": "Autenticazione non disponibile."},
+               500: {"description": "Errore interno; dettagli tecnici non esposti."}},
 )
 def generate_itineraries(
     preferences: Annotated[TravelPreferences, Body(openapi_examples={

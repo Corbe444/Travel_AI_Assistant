@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.database import get_db
+from app.dependencies.auth import get_current_user
 from app.main import app
 from app.routers import itineraries
 from app.schemas.itinerary import FailureCode, PlanningIssue, PlanningResult
@@ -39,6 +40,9 @@ def api(monkeypatch):
     monkeypatch.setattr(itineraries, "ItineraryService", factory)
     previous = app.dependency_overrides.copy()
     app.dependency_overrides[get_db] = database
+    # Functional planner contract remains isolated; real authentication is covered
+    # independently by the auth API/PostgreSQL tests.
+    app.dependency_overrides[get_current_user] = lambda: object()
     try:
         with TestClient(app) as client:
             yield client, service, factory, session, lifecycle
@@ -124,7 +128,7 @@ def test_swagger_documents_models_example_and_server_clock(api):
     schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
     assert schema["$ref"].endswith("/PlanningResult")
     assert not operation.get("parameters")
-    assert not operation.get("security")
+    assert operation["security"] == [{"BearerAuth": []}]
     assert client.get("/health").json() == {"status": "ok"}
 
 
@@ -159,6 +163,7 @@ def test_endpoint_generates_complete_proposals_with_read_only_database(monkeypat
             with Session(bind=connection, autoflush=False, expire_on_commit=False,
                          join_transaction_mode="rollback_only") as session:
                 app.dependency_overrides[get_db] = lambda: session
+                app.dependency_overrides[get_current_user] = lambda: object()
                 event.listen(connection, "before_cursor_execute", observe)
                 try:
                     with TestClient(app) as client:

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     embedding_revision: str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
     embedding_cache_directory: Path = ROOT_DIR / ".cache" / "embedding_models"
+    jwt_secret_key: SecretStr | None = None
+    jwt_access_token_expire_minutes: int = Field(default=60, ge=1, le=1440)
 
     model_config = SettingsConfigDict(
         env_file=ROOT_DIR / ".env",
