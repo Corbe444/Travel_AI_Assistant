@@ -4,7 +4,11 @@
 `ConversationState` and returns a `ConversationResponse` containing the next
 state, grounded text, questions, structured planner results and safe errors.
 The service owns no database session, users, HTTP routes or persisted state.
-Callers must keep states isolated until authentication and persistence exist.
+Callers own state lifetime and isolation between users.
+
+The authenticated [Chat API](CHAT_API.md) now owns this isolation and persists
+versioned state in the existing conversations JSONB. The engine below stays
+independent of persistence, HTTP and authentication; the manual CLI is unchanged.
 
 Explicit composition, from `backend`:
 
@@ -102,9 +106,10 @@ No live model quality or latency claim is made. SDK request/response diagnostic
 loggers are filtered because DEBUG output can contain prompts or provider bodies.
 Application errors expose only fixed text/codes, never raw exception content.
 
-No LangChain, authentication, conversation persistence, reservations, schema
-migrations, chat endpoint or frontend is introduced. Relational schema is
-unchanged. All provider tests use scripted models or `httpx.MockTransport` with a
+The engine introduces no LangChain, reservations, schema migrations or frontend.
+Authentication and conversation persistence are separate application layers;
+see the Chat API document above. Relational schema is unchanged.
+All provider tests use scripted models or `httpx.MockTransport` with a
 placeholder key; integration tests use existing PostgreSQL READ ONLY transactions.
 
 ```powershell

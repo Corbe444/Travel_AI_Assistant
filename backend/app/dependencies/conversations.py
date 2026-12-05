@@ -1,0 +1,38 @@
+"""Lazy provider composition and read-only planner sessions scoped per search."""
+
+from contextlib import contextmanager
+from typing import Annotated
+
+from fastapi import Depends
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import SessionLocal, get_db
+from app.llm.groq_provider import GroqProvider
+from app.rag.factory import get_semantic_search
+from app.services.conversation_persistence_service import ConversationPersistenceService
+from app.services.conversation_service import ConversationService
+from app.services.itinerary_presenter import ItineraryPresenter
+from app.services.itinerary_service import ItineraryService
+
+
+class ScopedItineraryService:
+    def generate(self, preferences, **kwargs):
+        with SessionLocal() as session:
+            try:
+                session.execute(text("SET TRANSACTION READ ONLY"))
+                return ItineraryService(session, semantic_search=get_semantic_search()).generate(preferences, **kwargs)
+            finally:
+                # This completes before ConversationService calls provider.present.
+                session.rollback()
+
+
+@contextmanager
+def conversation_engine():
+    with GroqProvider.from_settings(settings) as provider:
+        yield ConversationService(provider, ScopedItineraryService(), presenter=ItineraryPresenter(provider))
+
+
+def get_conversation_service(db: Annotated[Session, Depends(get_db)]):
+    return ConversationPersistenceService(db, conversation_engine)
