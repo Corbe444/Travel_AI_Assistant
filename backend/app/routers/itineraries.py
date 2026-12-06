@@ -1,8 +1,8 @@
-"""Read-only itinerary generation API for local development."""
+"""Authenticated saved itinerary reads and separate read-only generation."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -11,8 +11,43 @@ from app.rag.factory import get_semantic_search
 from app.schemas.itinerary import PlanningResult
 from app.schemas.preferences import TravelPreferences
 from app.services.itinerary_service import ItineraryService
+from app.models import User
+from app.schemas.persisted_itinerary import ItineraryPage, ItineraryStatus, PersistedItinerary
+from app.services.itinerary_persistence_service import ItineraryPersistenceService
 
 router = APIRouter(prefix="/api/v1/itineraries", tags=["Itineraries"])
+
+
+@router.get("", response_model=ItineraryPage, summary="Elenca i propri itinerari salvati",
+    description="Snapshot relazionali, ordine id DESC. Filtri opzionali per conversazione e stato; nessuna prenotazione.")
+def list_saved_itineraries(user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+    conversation_id: Annotated[int | None, Query(ge=1, le=2_147_483_647)] = None,
+    status: Annotated[ItineraryStatus | None, Query()] = None):
+    try:
+        return ItineraryPersistenceService(db).list(user.id, limit, offset, conversation_id, status)
+    except Exception:
+        raise HTTPException(503, detail="Itinerari temporaneamente non disponibili.") from None
+    finally:
+        db.rollback()
+
+
+@router.get("/{itinerary_id}", response_model=PersistedItinerary, summary="Recupera un itinerario salvato",
+    description="Prezzi unitari snapshot e totali storici dalle tabelle relazionali. Descrizioni e orari dal catalogo corrente. "
+        "Una proposta non riserva disponibilita.", responses={404: {"description": "Itinerario inesistente o non accessibile."}})
+def saved_itinerary(itinerary_id: Annotated[int, Path(ge=1, le=2_147_483_647)],
+    user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]):
+    try:
+        result = ItineraryPersistenceService(db).get(user.id, itinerary_id)
+        if result is None:
+            raise HTTPException(404, detail="Itinerario non trovato.")
+        return result
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, detail="Itinerario temporaneamente non disponibile.") from None
+    finally:
+        db.rollback()
 
 
 @router.post(

@@ -46,7 +46,8 @@ def detail(conversation_id: ConversationId, user: CurrentUser, service: Service)
 
 
 @router.post("/{conversation_id}/messages", response_model=ChatResponse, summary="Invia un messaggio",
-    description="Elabora un messaggio e salva il contesto atomicamente. Cache JSONB, nessun itinerario/prenotazione relazionale. "
+    description="Elabora un messaggio e salva atomicamente contesto e nuove proposte relazionali con itinerary_id. "
+        "La cache conserva gli ID; rigenerazione e requisiti incompatibili rendono superseded le vecchie proposte. Nessuna prenotazione. "
         "Su 409 ricaricare il contesto: nessun retry LLM automatico. Errori infrastrutturali usano status distinti da HTTP 200.",
     responses={404: {"description": "Conversazione inesistente o non accessibile."},
         409: {"description": "Aggiornamento concorrente: ricaricare il contesto."},

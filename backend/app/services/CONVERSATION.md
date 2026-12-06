@@ -9,6 +9,9 @@ Callers own state lifetime and isolation between users.
 The authenticated [Chat API](CHAT_API.md) now owns this isolation and persists
 versioned state in the existing conversations JSONB. The engine below stays
 independent of persistence, HTTP and authentication; the manual CLI is unchanged.
+The HTTP layer also saves [relational itinerary snapshots](ITINERARY_PERSISTENCE.md),
+links them through JSONB v2 and supersedes incompatible proposals. The engine's
+in-memory cache alone does not establish a saved itinerary identity.
 
 Explicit composition, from `backend`:
 

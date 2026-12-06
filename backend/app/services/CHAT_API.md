@@ -4,6 +4,9 @@ La Chat API coordina il `ConversationService` esistente con la tabella
 `conversations`, senza duplicare estrazione, gestione delle preferenze, planner,
 RAG o autenticazione. Non ci sono nuove tabelle, colonne, migrazioni o dipendenze.
 I messaggi completi non vengono archiviati come storico.
+La Chat API salva inoltre le proposte nelle quattro tabelle itinerario esistenti:
+vedere [persistenza relazionale](ITINERARY_PERSISTENCE.md) per snapshot, ciclo di
+vita, letture REST e procedura Swagger completa.
 
 ## Flusso e responsabilità
 
@@ -15,6 +18,8 @@ JWT / get_current_user
        -> ConversationService: estrazione, preferenze, cache, generazione
           -> ScopedItineraryService: sessione separata READ ONLY
        -> UPDATE condizionato alla versione dello snapshot
+       -> validazione / supersessione / inserimento itinerari e risorse
+       -> JSONB v2 con collegamenti ordinati agli itinerary_id
        -> commit
     -> DTO pubblico
 ```
@@ -37,7 +42,8 @@ ORM caricati dalla dependency di autenticazione.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "itinerary_ids": [],
   "conversation_state": {
     "preferences": {
       "country": null,
@@ -74,6 +80,8 @@ La distinzione è intenzionale:
   il `PreferenceService` esistente, senza mantenere una seconda fonte divergente.
 - `last_*`: chiavi e risultato della cache, sintesi e flag di fallback; non sono
   preferenze dell'utente né record ufficiali di itinerari/prenotazioni.
+- `itinerary_ids`: identità relazionali nell'ordine delle proposte del planner;
+  ogni riuso verifica ownership, stato e corrispondenza con gli snapshot ufficiali.
 
 `StoredConversation` valida l'envelope; il contenuto è il vero `ConversationState`.
 La scrittura usa `model_dump(mode="json")`: Decimal rimane una stringa decimale,
@@ -87,11 +95,17 @@ Il valore ORM precedente `{}` è letto come stato iniziale. Versioni sconosciute
 o dati corrotti causano un errore sanitizzato, senza azzerare o sovrascrivere il
 contesto. Cambiare formato in futuro richiederà una conversione applicativa
 esplicita: non viene ignorata una versione sconosciuta.
+La versione 1 è supportata: si conservano preferenze, flag, ambiguità e domanda
+precedente, scartando soltanto la cache priva di identità relazionali. Il GET non
+riscrive il documento e segnala `requires_regeneration` quando i requisiti sono
+completi. Il successivo messaggio salva v2; una nuova generazione crea gli ID.
 
 Il JSONB può contenere `last_result` con offerte strutturate perché serve alla
-cache del dialogo. Non viene inserita alcuna riga nelle tabelle `itineraries`,
-`itinerary_*` o `bookings`. Il risultato rimane uno snapshot, senza riserva di
-disponibilità. La cache conserva il comportamento precedente: nessuna scadenza
+cache del dialogo. Ogni nuova generazione della chat salva `itineraries` e le
+tre associazioni `itinerary_*` nella stessa transazione del JSONB. I prezzi
+ufficiali vengono ricostruiti dalle righe relazionali; la cache non può sostituirli.
+Non si inseriscono `bookings`. Il risultato rimane uno snapshot, senza riserva di
+disponibilità. La cache non ha scadenza
 automatica o refresh dell'inventario; una richiesta esplicita di rigenerazione
 avvia una nuova ricerca. Una verifica aggiornata della disponibilità sarà
 necessaria prima di implementare vere prenotazioni.
@@ -115,6 +129,8 @@ Il conteggio e la pagina sono letture brevi, senza lock dell'intero insieme.
 Le risposte di dettaglio contengono `id`, `state`, timestamp, `preferences`,
 `activity_preferences_known`, `year_inferred`, `missing_fields`,
 `unresolved_fields`, `previous_question` e `planning_result` quando compatibile.
+Ogni proposta pubblica contiene `itinerary_id` e stato `proposed`; il dettaglio
+segnala `requires_regeneration` se manca una cache ufficiale con requisiti completi.
 La risposta del messaggio aggiunge `message`, `questions`, `reused_result`,
 `presentation_fallback` e `error` (`null` oppure codice/messaggio sanitizzati).
 Le proposte sono quelle ufficiali del planner, con prezzi/date/risorse verificati.
@@ -136,7 +152,8 @@ sia in POST; nessuna chiamata LLM avviene prima del controllo di proprietà.
 Si salvano solo `collecting_requirements` e `itinerary_proposed`. Il secondo
 richiede requisiti completi/non ambigui e almeno una proposta della cache
 compatibile con le attuali preferenze strutturate e semantiche. Cache precedente
-con requisiti dubbi resta interna e non mantiene il dialogo in `itinerary_proposed`.
+con requisiti dubbi viene invalidata e le proposte diventano `superseded`;
+la successiva chiarificazione richiede nuove proposte, senza riattivare quelle obsolete.
 Nessuna proposta, budget insufficiente o errore di generazione mantengono lo stato
 di raccolta/attesa di nuove indicazioni, anche quando `missing_fields` è vuoto.
 
@@ -273,7 +290,8 @@ verifica precisione e monotonicità della versione.
 Gli utenti di test hanno email UUID dedicate. I dati dei test HTTP sono committati
 per poter verificare ripresa e concorrenza fra vere sessioni, poi rimossi in
 `finally`. Fingerprint di tutte le tabelle prima/dopo identici: nessun dato utente
-sintetico residuo, disponibilità modificate, itinerario ufficiale o prenotazione.
+sintetico residuo, disponibilità modificate, itinerario di test o prenotazione.
+La pulizia rimuove prima le associazioni, poi itinerari, conversazioni e utenti.
 Le sequenze ID PostgreSQL possono avanzare anche con rollback; non vengono resettate.
 
 Comandi eseguiti dal backend con la `.venv` della root:
@@ -285,12 +303,12 @@ Comandi eseguiti dal backend con la `.venv` della root:
 ..\.venv\Scripts\python.exe -m pip check
 ```
 
-Suite ordinaria: **379 passati**, un test embedding reale opt-in saltato,
-59,88 s; tutti i 337 precedenti conservati. Il test embedding reale è passato
-separatamente offline, con modello già in cache, in 29,53 s. Totale:
-**380 test distinti passati**. `pip check` e `git diff --check` riusciti.
+La precedente baseline comprendeva 380 test distinti. Dopo l'integrazione
+relazionale la suite ordinaria conta **410 passati**, con il solo embedding reale
+opt-in eseguito separatamente offline. Risultati correnti, nuovi test e comandi
+sono documentati in [ITINERARY_PERSISTENCE.md](ITINERARY_PERSISTENCE.md).
 
-Creati: `app/repositories/conversation_repository.py`,
+File introdotti nella precedente implementazione Chat API: `app/repositories/conversation_repository.py`,
 `app/services/conversation_persistence_service.py`, `app/schemas/chat.py`,
 `app/routers/conversations.py`, `app/dependencies/conversations.py`,
 i due file di test sopra e questo documento.

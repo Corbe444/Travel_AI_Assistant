@@ -56,3 +56,13 @@ class ConversationRepository:
         row = self.session.execute(statement.returning(*_COLUMNS),
                                    execution_options={"synchronize_session": False}).mappings().one_or_none()
         return ConversationSnapshot(**row) if row is not None else None
+
+    def complete_claimed(self, user_id, snapshot, preferences, state):
+        # The preceding CAS holds this row's lock until the caller commits. Keep
+        # its version unchanged while attaching newly flushed relational IDs.
+        row = self.session.execute(update(Conversation).where(
+            Conversation.id == snapshot.id, Conversation.user_id == user_id,
+            Conversation.updated_at == snapshot.updated_at).values(
+                preferences=preferences, state=state, updated_at=snapshot.updated_at).returning(*_COLUMNS),
+                execution_options={"synchronize_session": False}).mappings().one()
+        return ConversationSnapshot(**row)

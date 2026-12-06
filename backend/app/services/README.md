@@ -2,6 +2,9 @@
 
 Run from `backend` using the root `.venv`. This Python example uses category-only
 ranking. REST and manual chat also support [local semantic retrieval](../rag/README.md).
+Generation remains read-only. The authenticated Chat API separately coordinates
+[relational persistence](ITINERARY_PERSISTENCE.md); direct `POST /api/v1/itineraries/generate`
+does not save proposals or reserve resources.
 
 ```python
 from datetime import datetime, timezone

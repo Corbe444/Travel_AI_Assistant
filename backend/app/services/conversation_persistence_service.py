@@ -8,11 +8,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.repositories.conversation_repository import ConversationRepository
 from app.schemas.chat import (
     ChatError, ChatMessage, ChatResponse, ConversationDetail, ConversationPage,
-    ConversationSummary, PublicPlanningResult, deserialize_state, serialize_state,
+    ConversationSummary, PublicPlanningResult, deserialize_document, serialize_state, without_cached_proposals,
 )
 from app.schemas.conversation import ConversationResponse, ConversationState
 from app.services.conversation_service import ERROR_MESSAGES
 from app.services.preference_service import PreferenceService
+from app.services.itinerary_persistence_service import ItineraryCacheConflict, ItineraryPersistenceService
 
 
 class ConversationFailure(Exception):
@@ -37,30 +38,34 @@ class ConversationPersistenceService:
         self.repository = ConversationRepository(session)
         self.engine_factory = engine_factory
         self.preferences = PreferenceService()
+        self.itineraries = ItineraryPersistenceService(session)
 
-    def _context(self, snapshot, state):
+    def _context(self, snapshot, state, identifiers=()):
         travel, missing = self.preferences.to_travel_preferences(state)
         compatible = (not missing and state.last_result is not None
             and travel == state.last_planned_preferences
             and sorted(set(state.preferences.text_preferences)) == state.last_text_preferences)
         result = state.last_result if compatible else None
-        public = (PublicPlanningResult(itineraries=result.itineraries, issues=result.issues)
-                  if result is not None else None)
+        linked = (self.itineraries.linked(self.user_id, snapshot.id, result.itineraries, identifiers)
+                  if result is not None and result.itineraries else [])
+        public = (PublicPlanningResult(itineraries=linked, issues=result.issues)
+                  if result is not None and linked is not None else None)
         return ConversationDetail(id=snapshot.id,
-            state="itinerary_proposed" if result is not None and result.itineraries else "collecting_requirements",
+            state="itinerary_proposed" if public is not None and public.itineraries else "collecting_requirements",
             created_at=snapshot.created_at, updated_at=snapshot.updated_at,
             preferences=state.preferences, activity_preferences_known=state.activity_preferences_known,
             year_inferred=state.year_inferred, missing_fields=missing,
             unresolved_fields=state.unresolved_fields, previous_question=state.previous_question,
-            planning_result=public)
+            planning_result=public, requires_regeneration=not missing and (result is None or linked is None))
 
     def _decode(self, snapshot):
         try:
-            return deserialize_state(snapshot.preferences)
+            return deserialize_document(snapshot.preferences)
         except (ValidationError, TypeError, ValueError):
             raise ConversationFailure(503, "invalid_state", "Impossibile riprendere la conversazione.") from None
 
     def create(self, user_id):
+        self.user_id = user_id
         try:
             state = ConversationState()
             snapshot = self.repository.create(user_id, serialize_state(state))
@@ -72,9 +77,14 @@ class ConversationPersistenceService:
             raise unavailable() from None
 
     def list(self, user_id, limit=20, offset=0):
+        self.user_id = user_id
         try:
             rows, total = self.repository.list_owned(user_id, limit, offset)
-            items = [ConversationSummary(**self._context(row, self._decode(row)).model_dump()) for row in rows]
+            items = []
+            for row in rows:
+                document = self._decode(row)
+                items.append(ConversationSummary(**self._context(row, document.conversation_state,
+                    document.itinerary_ids).model_dump()))
             return ConversationPage(items=items, total=total, limit=limit, offset=offset)
         except SQLAlchemyError:
             raise unavailable() from None
@@ -82,11 +92,17 @@ class ConversationPersistenceService:
             self.session.rollback()
 
     def _load(self, user_id, conversation_id):
+        self.user_id = user_id
         try:
             snapshot = self.repository.get_owned(user_id, conversation_id)
             if snapshot is None:
                 raise ConversationFailure(404, "not_found", "Conversazione non trovata.")
-            return snapshot, self._decode(snapshot)
+            document = self._decode(snapshot)
+            state, identifiers = document.conversation_state, document.itinerary_ids
+            if state.last_result is not None and state.last_result.itineraries:
+                if self.itineraries.linked(user_id, conversation_id, state.last_result.itineraries, identifiers) is None:
+                    state, identifiers = without_cached_proposals(state), []
+            return snapshot, state, identifiers
         except SQLAlchemyError:
             raise unavailable() from None
         finally:
@@ -95,12 +111,15 @@ class ConversationPersistenceService:
             self.session.rollback()
 
     def get(self, user_id, conversation_id):
-        snapshot, state = self._load(user_id, conversation_id)
-        return self._context(snapshot, state)
+        snapshot, state, identifiers = self._load(user_id, conversation_id)
+        try:
+            return self._context(snapshot, state, identifiers)
+        finally:
+            self.session.rollback()
 
     def message(self, user_id, conversation_id, message):
         request = ChatMessage(message=message)
-        snapshot, state = self._load(user_id, conversation_id)
+        snapshot, state, identifiers = self._load(user_id, conversation_id)
         if snapshot.state in {"booking_in_progress", "booked"}:
             raise ConversationFailure(409, "unsupported_state", "Operazione non disponibile per questa conversazione.")
         try:
@@ -112,20 +131,28 @@ class ConversationPersistenceService:
         except Exception:
             raise ConversationFailure(503, "provider_error", "Servizio conversazionale non disponibile.") from None
         new_state = response.state
-        context = self._context(snapshot, new_state)
         try:
-            saved = self.repository.replace_if_version(user_id, snapshot, serialize_state(new_state), context.state)
+            saved = self.repository.replace_if_version(user_id, snapshot, serialize_state(new_state), "collecting_requirements")
             if saved is None:
                 raise ConversationFailure(409, "concurrent_update",
                     "Conversazione modificata da un'altra richiesta. Ricaricala prima di riprovare.")
-            context = context.model_copy(update={"updated_at": saved.updated_at})
+            travel, missing = self.preferences.to_travel_preferences(new_state)
+            identifiers = self.itineraries.synchronize(user_id, conversation_id, new_state, identifiers, response,
+                travel if not missing else None)
+            if missing:
+                new_state = without_cached_proposals(new_state)
+            context = self._context(saved, new_state, identifiers)
+            self.repository.complete_claimed(user_id, saved, serialize_state(new_state, identifiers), context.state)
             self.session.commit()
-        except SQLAlchemyError:
+        except ItineraryCacheConflict:
             self.session.rollback()
-            raise unavailable() from None
+            raise ConversationFailure(409, "concurrent_update", "Proposte modificate. Ricaricare la conversazione.") from None
         except ConversationFailure:
             self.session.rollback()
             raise
+        except Exception:
+            self.session.rollback()
+            raise unavailable() from None
         error = None
         status = 200
         if response.error is not None:
