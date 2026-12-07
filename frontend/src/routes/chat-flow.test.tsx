@@ -23,10 +23,14 @@ function setup(initial: ConversationDetail = conversation(), path = '/chat/1') {
       const all = (histories.get(id) ?? []).filter(message => beforeId === null || message.id < beforeId)
       return json({ items: all.slice(-50), limit: 50, next_before_id: all.length > 50 ? all.at(-50)!.id : null })
     }), histories,
+    image: vi.fn<(init: RequestInit) => Promise<Response>>(async (): Promise<Response> => json({ conversation_id: state.current.id,
+      conversation_updated_at: state.current.updated_at, description: 'Un giardino.', activity_categories: ['nature'],
+      qualitative_preferences: ['giardini tranquilli'], uncertainties: [], travel_relevant: true })),
     detail: vi.fn(async () => json(persisted)) }
   const fetcher = vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url.endsWith('/auth/me')) return json(state.profile)
     if (url.endsWith('/auth/login')) return json({ access_token: 'different-user-token', expires_in: 3600, token_type: 'bearer' })
+    if (url.endsWith('/images/analyze')) return state.image(init)
     if (url.includes('/conversations?')) return state.list(Number(new URL(url, 'http://localhost').searchParams.get('offset')))
     if (url.endsWith('/conversations') && init.method === 'POST') return json(state.current, 201)
     if (/\/conversations\/\d+\/messages\?/.test(url)) {
@@ -66,6 +70,82 @@ function stored(id: number, content = `Messaggio salvato ${id}`, conversationId 
 }
 
 describe('conversations and travel chat', () => {
+  it('confirms reviewed image preferences through normal chat and persists exactly one text pair', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:chat-image')
+    URL.revokeObjectURL = vi.fn()
+    const { state, unmount } = setup()
+    await ready()
+    await userEvent.upload(screen.getByLabelText('Allega un’immagine'), new File(['pixels'], 'travel.png', { type: 'image/png' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Analizza immagine' }))
+    await screen.findByRole('button', { name: 'Conferma preferenze' })
+    expect(state.send).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('log')).queryAllByRole('article')).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Modifica le preferenze suggerite prima di confermare'), { target: { value: 'laboratori di cucina' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Conferma preferenze' }))
+    await ready()
+    expect(state.send).toHaveBeenCalledTimes(1)
+    expect(state.send.mock.calls[0]![0]).toContain('laboratori di cucina')
+    expect(state.send.mock.calls[0]![0]).not.toMatch(/base64|travel.png|Un giardino/)
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
+    expect(state.histories.get(1)).toHaveLength(2)
+    expect(URL.revokeObjectURL).toHaveBeenCalled()
+    const saved = state.histories.get(1)!
+    unmount()
+    const fresh = setup()
+    fresh.state.histories.set(1, saved)
+    await ready()
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
+    expect(screen.queryByRole('img', { name: 'Anteprima locale dell’immagine allegata' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Conferma preferenze' })).not.toBeInTheDocument()
+  })
+  it.each(['conversation', 'logout', 'text'] as const)('aborts image analysis on %s and ignores its late result', async action => {
+    URL.createObjectURL = vi.fn(() => 'blob:chat-image')
+    URL.revokeObjectURL = vi.fn()
+    const { state } = setup()
+    const late = deferred<Response>()
+    state.image.mockReturnValue(late.promise)
+    await ready()
+    await userEvent.upload(screen.getByLabelText('Allega un’immagine'), new File(['pixels'], 'travel.png', { type: 'image/png' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Analizza immagine' }))
+    const signal = state.image.mock.calls[0]![0].signal!
+    if (action === 'conversation') {
+      await userEvent.click(screen.getByRole('link', { name: /Conversazione #2/ }))
+      await ready()
+    } else if (action === 'logout') {
+      await userEvent.click(screen.getByRole('button', { name: 'Logout' }))
+      await screen.findByRole('heading', { name: 'Bentornato, esploratore.' })
+    } else { await send('Messaggio testuale normale'); await ready() }
+    expect(signal.aborted).toBe(true)
+    expect(URL.revokeObjectURL).toHaveBeenCalled()
+    await act(async () => late.resolve(json({ conversation_id: 1, conversation_updated_at: conversation().updated_at,
+      description: 'RISPOSTA_IMMAGINE_TARDIVA', activity_categories: ['nature'], qualitative_preferences: ['passeggiate'], uncertainties: [], travel_relevant: true })))
+    expect(screen.queryByText('RISPOSTA_IMMAGINE_TARDIVA')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Conferma preferenze' })).not.toBeInTheDocument()
+    expect(state.send).toHaveBeenCalledTimes(action === 'text' ? 1 : 0)
+  })
+  it.each([pending(), booked()])('disables image upload during booking state $state', async current => {
+    setup(current)
+    await screen.findByRole('region', { name: 'Preferenze raccolte' })
+    expect(screen.getByLabelText('Allega un’immagine')).toBeDisabled()
+  })
+  it('recovers current booking state after an image analysis conflict without sending preferences', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:chat-image')
+    URL.revokeObjectURL = vi.fn()
+    const { state } = setup()
+    state.image.mockImplementation(async () => {
+      state.current = pending()
+      return json({ detail: { code: 'booking_in_progress', message: 'PRIVATE_DIAGNOSTIC' } }, 409)
+    })
+    await ready()
+    await userEvent.upload(screen.getByLabelText('Allega un’immagine'), new File(['pixels'], 'travel.png', { type: 'image/png' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Analizza immagine' }))
+    await screen.findByRole('button', { name: 'Conferma prenotazione' })
+    await ready()
+    expect(screen.getByLabelText('Allega un’immagine')).toBeDisabled()
+    expect(state.send).not.toHaveBeenCalled()
+    expect(screen.queryByText('PRIVATE_DIAGNOSTIC')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Conferma preferenze' })).not.toBeInTheDocument()
+  })
   it('loads persistent history in chronological order, distinguishes roles and escapes text', async () => {
     const { state } = setup()
     state.history.mockResolvedValue(json({ items: [stored(3, 'Dopo'), stored(2, '<script>privato()</script>', 1, 'assistant'), stored(1, 'Prima')], limit: 50, next_before_id: null }))

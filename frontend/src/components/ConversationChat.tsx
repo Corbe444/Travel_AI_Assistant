@@ -6,6 +6,7 @@ import { conversationsApi, decodeChatError } from '../api/conversations'
 import { ItineraryCard } from './ItineraryCard'
 import { ItineraryDetails, TripDetails } from './ItineraryDetails'
 import { PreferencesSummary } from './PreferencesSummary'
+import { ImagePreferences } from './ImagePreferences'
 import { useConversations } from '../hooks/useConversations'
 import type { ChatResponse, ConversationDetail, PersistedMessage } from '../types/travel'
 import { bookingProblemText, chatErrorText, dateOnly, money, stateLabels } from '../utils/travel'
@@ -220,6 +221,8 @@ export function ConversationChat({ id }: { id: number }) {
           <button className="button primary" type="submit" disabled={Boolean(locked || !draft.trim() || Array.from(draft).length > 8000)} aria-label="Invia messaggio"><Send size={18} aria-hidden="true" /></button></div>
         <small id="composer-hint">Enter per inviare · Shift+Enter per andare a capo · {Array.from(draft).length}/8000 caratteri. Messaggi dei turni completati salvati nella conversazione.</small>
       </form>
+      <ImagePreferences key={`${id}:${conversation.updated_at}:${Boolean(locked || pending)}`} id={id}
+        version={conversation.updated_at} disabled={Boolean(locked || pending)} onConfirm={send} onStale={recoverManually} />
     </>}
   </section>
 }

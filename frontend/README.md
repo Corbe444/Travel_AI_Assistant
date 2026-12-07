@@ -1,6 +1,9 @@
 # Travel AI Assistant — Frontend, fase 3
 
 SPA React/TypeScript con autenticazione, chat, proposte e prenotazione simulata.
+La chat supporta anche [preferenze da immagini](../backend/app/services/VISION.md):
+anteprima locale, analisi Groq separata e revisione esplicita prima di inviare
+un normale messaggio testuale. Nessuna immagine nello storico.
 `/chat` crea un viaggio; `/chat/:conversationId` recupera il contesto dal backend
 anche dopo refresh. `/bookings` elenca le prenotazioni confermate dell'utente;
 `/bookings/:bookingId` mostra il dettaglio ufficiale e la conversazione associata.
@@ -577,7 +580,10 @@ l'implementazione; i test automatici e la verifica visiva usano API simulate.
 
 ## Limiti della fase
 
-Nessun pagamento, upload o modifica/cancellazione delle prenotazioni confermate.
+Nessun pagamento o modifica/cancellazione delle prenotazioni confermate.
+L'upload immagini è limitato a JPEG/PNG, 4 MiB, 12 megapixel e 8192 pixel per lato;
+l'originale e l'analisi temporanea non sono recuperabili dopo il refresh.
 Lo storico richiede la nuova migrazione backend descritta nel documento dedicato.
 Nessuna sincronizzazione push tra client; riapertura/recupero rilegge il server.
-Nessuna nuova dipendenza o commit automatico.
+Nessuna nuova dipendenza frontend o commit automatico. Il backend aggiunge
+Pillow e python-multipart; non richiede nuove migrazioni per le immagini.

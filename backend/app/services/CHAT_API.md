@@ -9,6 +9,8 @@ vedere [persistenza relazionale](ITINERARY_PERSISTENCE.md) per snapshot, ciclo d
 vita, letture REST e procedura Swagger completa.
 Le [prenotazioni simulate](BOOKING.md) estendono questo flusso con JSONB v3,
 selezione, conferma deterministica e transazione sulle disponibilità locali.
+L'[analisi immagini](VISION.md) è un endpoint separato e read-only: soltanto le
+preferenze revisionate e confermate entrano nella normale Chat API testuale.
 
 ## Flusso e responsabilità
 

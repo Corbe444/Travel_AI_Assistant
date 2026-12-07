@@ -33,6 +33,8 @@ pydantic-settings==2.16.4
 pydantic_core==2.50.5
 PyJWT==2.15.1
 python-dotenv==1.2.4
+Pillow==13.0.0
+python-multipart==0.0.34
 sentence-transformers==6.3.0
 SQLAlchemy==2.1.9
 sniffio==1.3.1

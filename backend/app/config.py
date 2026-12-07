@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     postgres_port: int
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-20b"
+    groq_vision_model: str = "qwen/qwen3.8-27b"
     llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     chroma_persist_directory: Path = ROOT_DIR / "vector_data"
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"

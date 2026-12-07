@@ -7,6 +7,7 @@ from app.routers.auth import router as auth_router
 from app.routers.conversations import router as conversations_router
 from app.routers.itineraries import router as itineraries_router
 from app.routers.bookings import router as bookings_router
+from app.routers.images import router as images_router
 
 app = FastAPI(
     title="Travel AI Assistant",
@@ -18,6 +19,7 @@ app.include_router(itineraries_router)
 app.include_router(auth_router)
 app.include_router(conversations_router)
 app.include_router(bookings_router)
+app.include_router(images_router)
 
 
 @app.exception_handler(RequestValidationError)

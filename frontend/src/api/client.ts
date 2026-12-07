@@ -47,7 +47,8 @@ export function createApiClient({
     async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
       const token = options.authenticated === false ? undefined : getToken()
       const headers = new Headers({ Accept: 'application/json' })
-      if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+      const multipart = options.body instanceof FormData
+      if (options.body !== undefined && !multipart) headers.set('Content-Type', 'application/json')
       if (token) headers.set('Authorization', `Bearer ${token}`)
       const controller = new AbortController()
       const abort = () => controller.abort()
@@ -58,7 +59,7 @@ export function createApiClient({
       try {
         const response = await fetch(`${base}/${path.replace(/^\/+/, '')}`, {
           method: options.method ?? 'GET', headers, signal: controller.signal,
-          ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+          ...(options.body !== undefined ? { body: multipart ? options.body as FormData : JSON.stringify(options.body) } : {}),
           credentials: 'omit', cache: 'no-store',
         })
         let payload: unknown

@@ -75,3 +75,7 @@ export interface ChatResponse extends ConversationDetail {
 export interface ConversationPage { items: ConversationSummary[]; total: number; limit: number; offset: number }
 export interface PersistedMessage { id: number; conversation_id: number; role: 'user' | 'assistant'; content: string; created_at: string }
 export interface MessagePage { items: PersistedMessage[]; limit: number; next_before_id: number | null }
+export interface ImageAnalysis {
+  conversation_id: number; conversation_updated_at: string; description: string
+  activity_categories: string[]; qualitative_preferences: string[]; uncertainties: string[]; travel_relevant: boolean
+}
