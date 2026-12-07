@@ -35,8 +35,11 @@ export interface Proposal extends Trip {
   relevant_activity_days: number; activity_variety: number; relevance_score: Decimal; repetition_penalty: Decimal
 }
 export interface SavedProposal extends Proposal { itinerary_id: number; status: 'proposed' }
-export interface PersistedItinerary extends Trip {
+export interface ItinerarySummary {
   itinerary_id: number; conversation_id: number; status: ItineraryStatus; total_price: Decimal
+  destination: Destination; start_date: string; end_date: string; travelers: number
+}
+export interface PersistedItinerary extends Trip, ItinerarySummary {
   prices_are_snapshots: true; catalog_information_is_current: true
 }
 export interface PlanningIssue {
@@ -46,7 +49,9 @@ export interface PlanningIssue {
 }
 export interface PlanningResult { itineraries: SavedProposal[]; issues: PlanningIssue[]; synthetic_catalog: boolean }
 export interface BookingPreview { itinerary_id: number; proposal: Proposal; confirmation_message: string; simulated: true }
-export interface BookingDetail { booking_id: number; status: 'confirmed'; created_at: string; itinerary: PersistedItinerary; simulated: true }
+export interface BookingSummary { booking_id: number; status: 'confirmed'; created_at: string; itinerary: ItinerarySummary; simulated: true }
+export interface BookingDetail extends BookingSummary { itinerary: PersistedItinerary }
+export interface BookingPage { items: BookingSummary[]; total: number; limit: number; offset: number }
 export interface BookingProblem {
   code: 'selection_required' | 'confirmation_required' | 'proposal_changed' | 'price_changed' | 'resources_unavailable' | 'departure_passed' | 'already_booked'
   message: string

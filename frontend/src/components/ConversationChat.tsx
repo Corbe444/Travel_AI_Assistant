@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { CheckCircle2, LoaderCircle, Send } from 'lucide-react'
+import { Link } from 'react-router'
 import { ApiError } from '../api/client'
 import { conversationsApi, decodeChatError } from '../api/conversations'
 import { ItineraryCard } from './ItineraryCard'
@@ -158,6 +159,7 @@ export function ConversationChat({ id }: { id: number }) {
         <CheckCircle2 size={26} aria-hidden="true" /><h2 id="booking-title">Prenotazione simulata confermata</h2><p>Identificativo prenotazione: <strong>#{booking.booking_id}</strong></p>
         <h3>{booking.itinerary.destination.name}</h3><TripDetails trip={booking.itinerary} />
         <p className="notice">Prezzi salvati. Descrizioni e orari dal catalogo corrente. Nessun acquisto o pagamento reale.</p>
+        <Link className="button secondary" to={`/bookings/${booking.booking_id}`}>Visualizza prenotazione #{booking.booking_id}</Link>
         <button className="button primary" disabled={creating} onClick={() => void create()}>Inizia un altro viaggio</button>
       </section>}
       <form className="chat-composer" onSubmit={submit} aria-label="Invia un messaggio">

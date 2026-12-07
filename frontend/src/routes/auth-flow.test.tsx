@@ -19,6 +19,7 @@ function mockHttp() {
     if (url.endsWith('/register')) return json(profile, 201)
     if (url.endsWith('/me')) return json(profile)
     if (url.includes('/conversations?')) return json({ items: [], total: 0, limit: 20, offset: 0 })
+    if (url.includes('/bookings?')) return json({ items: [], total: 0, limit: 20, offset: 0 })
     throw new Error('Unexpected mocked route')
   })
   vi.stubGlobal('fetch', handler)

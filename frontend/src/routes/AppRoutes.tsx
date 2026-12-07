@@ -6,6 +6,7 @@ import { AuthLayout } from '../layouts/AuthLayout'
 import { AuthPage } from '../pages/AuthPage'
 import { ChatPage } from '../pages/ChatPage'
 import { BookingsPage } from '../pages/BookingsPage'
+import { BookingDetailPage } from '../pages/BookingDetailPage'
 import { ConversationsProvider } from '../context/ConversationsProvider'
 
 function ProtectedRoute() {
@@ -20,7 +21,7 @@ function PublicRoute() {
   const { state } = useLocation()
   const from = state !== null && typeof state === 'object' && 'from' in state ? state.from : null
   if (status === 'checking' || status === 'unavailable') return <SessionGate />
-  const target = typeof from === 'string' && (from === '/bookings' || /^\/chat(?:\/[1-9]\d{0,9})?$/.test(from)) ? from : '/chat'
+  const target = typeof from === 'string' && /^\/(?:chat|bookings)(?:\/[1-9]\d{0,9})?$/.test(from) ? from : '/chat'
   return status === 'authenticated' ? <Navigate to={target} replace /> : <Outlet />
 }
 
@@ -34,6 +35,7 @@ export function AppRoutes() {
       <Route path="/chat" element={<ChatPage />} />
       <Route path="/chat/:conversationId" element={<ChatPage />} />
       <Route path="/bookings" element={<BookingsPage />} />
+      <Route path="/bookings/:bookingId" element={<BookingDetailPage />} />
     </Route></Route>
     <Route path="*" element={<Navigate to="/chat" replace />} />
   </Routes>

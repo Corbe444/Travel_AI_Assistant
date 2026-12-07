@@ -258,3 +258,54 @@ textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
   .pending-booking h2, .booking-success h2 { font-size: 25px; }
   .booking-actions .button { width: 100%; } .chat-heading .status-pill { font-size: 9px; }
 }
+
+/* Booking dashboard and detail share the existing card and trip vocabulary. */
+.bookings-page { max-width: 1160px; margin: 0 auto; }
+.bookings-page h1 { font-size: clamp(28px, 3vw, 40px); font-weight: 450; letter-spacing: -1px; line-height: 1.2; margin-bottom: 15px; }
+.bookings-page h1:focus-visible { outline: 2px solid var(--gold); outline-offset: 6px; }
+.bookings-heading { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.bookings-heading .page-intro { margin-bottom: 20px; }
+.bookings-heading .button { flex-shrink: 0; }
+.bookings-page > .notice { margin-bottom: 24px; flex-wrap: wrap; }
+.bookings-loading { min-height: 230px; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 13px; color: var(--muted); }
+.bookings-count { font-size: 12px; color: var(--muted); margin: 25px 0 18px; line-height: 1.8; }
+.booking-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 20px; }
+.booking-card { min-width: 0; padding: 26px; border: 1px solid #d7dfd1; border-radius: 12px; background: #fffefa; display: flex; flex-direction: column; }
+.booking-card .status-pill, .booking-detail-summary .status-pill { display: inline-flex; gap: 5px; align-items: center; letter-spacing: normal; }
+.booking-card .card-top { flex-wrap: wrap; }
+.booking-card h2 { font-family: Georgia, serif; font-size: 31px; font-weight: 400; display: flex; align-items: center; gap: 8px; margin: 26px 0 7px; overflow-wrap: anywhere; }
+.booking-card p { font-size: 12px; line-height: 1.8; margin-bottom: 10px; }
+.booking-country { color: var(--muted); }
+.booking-price { border-top: 1px solid var(--line); padding-top: 20px; margin: 15px 0 17px; display: grid; gap: 9px; }
+.booking-price span { font-size: 10px; color: var(--muted); }
+.booking-price strong { font-weight: 550; font-size: 28px; letter-spacing: -.8px; }
+.booking-card .booking-created { font-size: 10px; color: var(--muted); }
+.simulated-label { display: block; font-size: 10px; color: #5b6d54; line-height: 1.7; margin: auto 0 20px; }
+.booking-card .button { justify-content: space-between; }
+.booking-pagination { margin: 28px 0 0; display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.booking-pagination > span { font-size: 11px; color: var(--muted); text-align: center; }
+.bookings-empty { text-align: center; padding: 48px 20px; border: 1px dashed #cbd6c3; border-radius: 12px; margin-top: 18px; }
+.bookings-empty h2 { font-family: Georgia, serif; font-size: 30px; font-weight: 400; }
+.bookings-empty p { font-size: 13px; line-height: 1.9; color: var(--muted); margin-bottom: 24px; }
+.back-link { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-size: 12px; margin-bottom: 30px; }
+.back-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.booking-detail-summary { display: flex; gap: 24px; align-items: center; justify-content: space-between; margin: 28px 0; flex-wrap: wrap; }
+.booking-detail-summary h2 { font-family: Georgia, serif; font-size: 35px; font-weight: 400; margin: 15px 0 10px; overflow-wrap: anywhere; }
+.booking-detail-summary p { font-size: 11px; color: var(--muted); margin-bottom: 0; line-height: 1.8; }
+.booking-detail-summary .booking-price { border: 0; padding-top: 0; margin: 0; }
+.booking-trip { padding: 27px; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
+.booking-detail-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 25px; }
+.booking-success > .button { margin: 10px 12px 0 0; }
+.itinerary-card h3, .card-hotel strong, .pending-booking h2 { overflow-wrap: anywhere; }
+.workspace-main:focus { outline: none; }
+@media (max-width: 800px) {
+  .booking-trip { padding: 20px; } .booking-grid { gap: 16px; }
+  .bookings-page .eyebrow { font-size: 8px; }
+}
+@media (max-width: 420px) {
+  .booking-card { padding: 21px; } .booking-pagination { flex-wrap: wrap; gap: 10px; }
+  .booking-pagination > span { width: 100%; order: -1; }
+  .booking-pagination .button { min-height: 44px; padding: 10px 14px; }
+  .bookings-heading .button, .booking-detail-links .button { width: 100%; }
+  .booking-detail-summary h2 { font-size: 31px; } .bookings-count span { display: block; }
+}

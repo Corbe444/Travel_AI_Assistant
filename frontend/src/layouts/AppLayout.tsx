@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { ArrowUpRight, Compass, LogOut, Menu, MessageSquare, Ticket, X } from 'lucide-react'
 import { Brand } from '../components/Brand'
@@ -11,13 +11,16 @@ export function AppLayout() {
   const { createError } = useConversations()
   const [open, setOpen] = useState(false)
   const location = useLocation()
+  const main = useRef<HTMLElement>(null)
+  const menu = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    document.title = `${location.pathname === '/bookings' ? 'Le mie prenotazioni' : 'Chat'} · Travel AI Assistant`
+    document.title = `${location.pathname.startsWith('/bookings/') ? 'Dettaglio prenotazione' : location.pathname === '/bookings' ? 'Le mie prenotazioni' : 'Chat'} · Travel AI Assistant`
   }, [location.pathname])
+  useEffect(() => { setOpen(false); main.current?.focus() }, [location.key])
   return <div className="app-layout">
     <a className="skip-link" href="#main-content">Vai al contenuto</a>
-    <aside className="sidebar" data-open={open}>
-      <div className="sidebar-heading"><Brand /><button className="icon-button mobile-menu" onClick={() => setOpen(value => !value)}
+    <aside className="sidebar" data-open={open} onKeyDown={event => { if (event.key === 'Escape' && open) { setOpen(false); menu.current?.focus() } }}>
+      <div className="sidebar-heading"><Brand /><button ref={menu} className="icon-button mobile-menu" onClick={() => setOpen(value => !value)}
         aria-expanded={open} aria-controls="sidebar-content" aria-label={open ? 'Chiudi menu' : 'Apri menu'}>
         {open ? <X size={22} /> : <Menu size={22} />}
       </button></div>
@@ -37,7 +40,7 @@ export function AppLayout() {
     </aside>
     <div className="workspace">
       <header className="workspace-header"><span><Compass size={17} aria-hidden="true" /> Il tuo spazio di viaggio</span><span className="workspace-tag">TRAVEL AI ASSISTANT</span></header>
-      <main id="main-content" className="workspace-main" tabIndex={-1}>
+      <main ref={main} id="main-content" className="workspace-main" tabIndex={-1}>
         {createError && <p role="alert" className="notice error">{createError}</p>}
         <Outlet />
       </main>
