@@ -50,7 +50,7 @@ def test_complete_relational_snapshots_and_owned_paginated_apis(api):
     assert len(ids) == len(set(ids)) == 3
     with SessionLocal() as session:
         stored = session.get(Conversation, conversation_id)
-        assert stored.preferences["schema_version"] == 2 and stored.preferences["itinerary_ids"] == ids
+        assert stored.preferences["schema_version"] == 3 and stored.preferences["itinerary_ids"] == ids
         for proposal, identifier in zip(response["planning_result"]["itineraries"], ids):
             row = session.get(Itinerary, identifier)
             assert row.user_id == stored.user_id and row.conversation_id == stored.id and row.status == "proposed"
@@ -168,7 +168,7 @@ def test_v1_manual_conversation_requires_regeneration_and_direct_generation_stay
     upgraded = say(api, conversation_id, "Genera gli itinerari").json()
     assert not upgraded["reused_result"] and len(identifiers(upgraded)) == 3
     with SessionLocal() as session:
-        assert session.get(Conversation, conversation_id).preferences["schema_version"] == 2
+        assert session.get(Conversation, conversation_id).preferences["schema_version"] == 3
 
 
 def test_historical_unit_prices_survive_catalogue_price_changes_without_permanent_catalogue_writes(api):

@@ -14,6 +14,9 @@ from app.schemas.conversation import ConversationResponse, ConversationState
 from app.services.conversation_service import ERROR_MESSAGES
 from app.services.preference_service import PreferenceService
 from app.services.itinerary_persistence_service import ItineraryCacheConflict, ItineraryPersistenceService
+from app.schemas.booking import BookingProblem
+from app.services.booking_service import (BookingConflict, BookingService, exact_confirmation, explicit_rejection,
+    make_pending, preview, resolve_selection, selection_message)
 
 
 class ConversationFailure(Exception):
@@ -39,8 +42,9 @@ class ConversationPersistenceService:
         self.engine_factory = engine_factory
         self.preferences = PreferenceService()
         self.itineraries = ItineraryPersistenceService(session)
+        self.bookings = BookingService(session)
 
-    def _context(self, snapshot, state, identifiers=()):
+    def _context(self, snapshot, state, identifiers=(), *, pending=None, receipt=None):
         travel, missing = self.preferences.to_travel_preferences(state)
         compatible = (not missing and state.last_result is not None
             and travel == state.last_planned_preferences
@@ -50,13 +54,26 @@ class ConversationPersistenceService:
                   if result is not None and result.itineraries else [])
         public = (PublicPlanningResult(itineraries=linked, issues=result.issues)
                   if result is not None and linked is not None else None)
+        selected = (pending if pending is not None and public is not None
+            and any(p.itinerary_id == pending.itinerary_id for p in public.itineraries)
+            and pending.proposal == state.last_result.itineraries[identifiers.index(pending.itinerary_id)] else None)
+        booking = self.bookings.get(self.user_id, receipt.booking_id) if receipt is not None else None
+        if receipt is not None and (booking is None or booking.itinerary.itinerary_id != receipt.itinerary_id
+                or booking.itinerary.conversation_id != snapshot.id):
+            raise unavailable()
+        phase = "itinerary_proposed" if public is not None and public.itineraries else "collecting_requirements"
+        if selected is not None:
+            phase = "booking_in_progress"
+        if snapshot.state == "booked" and booking is not None:
+            phase, public, selected = "booked", None, None
         return ConversationDetail(id=snapshot.id,
-            state="itinerary_proposed" if public is not None and public.itineraries else "collecting_requirements",
+            state=phase,
             created_at=snapshot.created_at, updated_at=snapshot.updated_at,
             preferences=state.preferences, activity_preferences_known=state.activity_preferences_known,
             year_inferred=state.year_inferred, missing_fields=missing,
             unresolved_fields=state.unresolved_fields, previous_question=state.previous_question,
-            planning_result=public, requires_regeneration=not missing and (result is None or linked is None))
+            planning_result=public, requires_regeneration=phase != "booked" and not missing and (result is None or linked is None),
+            pending_booking=preview(selected) if selected is not None else None, booking=booking)
 
     def _decode(self, snapshot):
         try:
@@ -84,7 +101,7 @@ class ConversationPersistenceService:
             for row in rows:
                 document = self._decode(row)
                 items.append(ConversationSummary(**self._context(row, document.conversation_state,
-                    document.itinerary_ids).model_dump()))
+                    document.itinerary_ids, pending=document.pending_booking, receipt=document.booking_receipt).model_dump()))
             return ConversationPage(items=items, total=total, limit=limit, offset=offset)
         except SQLAlchemyError:
             raise unavailable() from None
@@ -98,6 +115,7 @@ class ConversationPersistenceService:
             if snapshot is None:
                 raise ConversationFailure(404, "not_found", "Conversazione non trovata.")
             document = self._decode(snapshot)
+            self.document = document
             state, identifiers = document.conversation_state, document.itinerary_ids
             if state.last_result is not None and state.last_result.itineraries:
                 if self.itineraries.linked(user_id, conversation_id, state.last_result.itineraries, identifiers) is None:
@@ -113,21 +131,44 @@ class ConversationPersistenceService:
     def get(self, user_id, conversation_id):
         snapshot, state, identifiers = self._load(user_id, conversation_id)
         try:
-            return self._context(snapshot, state, identifiers)
+            return self._context(snapshot, state, identifiers, pending=self.document.pending_booking,
+                                 receipt=self.document.booking_receipt)
         finally:
             self.session.rollback()
 
     def message(self, user_id, conversation_id, message):
         request = ChatMessage(message=message)
         snapshot, state, identifiers = self._load(user_id, conversation_id)
-        if snapshot.state in {"booking_in_progress", "booked"}:
-            raise ConversationFailure(409, "unsupported_state", "Operazione non disponibile per questa conversazione.")
+        document = self.document
+        if snapshot.state == "booked":
+            if document.booking_receipt is None:
+                raise ConversationFailure(409, "unsupported_state", "Operazione non disponibile per questa conversazione.")
+            return self._booked_outcome(snapshot, document, request.message)
+        if document.pending_booking is not None and exact_confirmation(request.message,
+                document.pending_booking.confirmation_message):
+            return self._confirm(user_id, snapshot, document, request.message)
+        rejected = document.pending_booking is not None and explicit_rejection(request.message)
+        # A confirmation without an active matching challenge cannot be turned
+        # into authority by an LLM, even if it is embedded/quoted in another text.
+        if not rejected and ("confermo la prenotazione" in request.message.casefold()
+                or (document.pending_booking is not None and request.message.strip().casefold()
+                    in {"si", "sì", "confermo", "ok", "procedi"})):
+            try:
+                context = self._context(snapshot, state, identifiers, pending=document.pending_booking)
+                text = (selection_message(document.pending_booking) if context.pending_booking is not None
+                    else "Nessuna selezione valida: scegli una proposta e attendi il riepilogo prima di confermare.")
+                return self._outcome(context, text, problem=BookingProblem(code="confirmation_required", message=text))
+            finally:
+                self.session.rollback()
         try:
             # No persistence/auth transaction is open here; the factory owns
             # provider lifetime and the planner owns separate short sessions.
-            with self.engine_factory() as engine:
-                raw = engine.respond(request.message, state)
-            response = ConversationResponse.model_validate_json(raw.model_dump_json())
+            if rejected:
+                response = ConversationResponse(state=state, message="", cancel_booking=True)
+            else:
+                with self.engine_factory() as engine:
+                    raw = engine.respond(request.message, state)
+                response = ConversationResponse.model_validate_json(raw.model_dump_json())
         except Exception:
             raise ConversationFailure(503, "provider_error", "Servizio conversazionale non disponibile.") from None
         new_state = response.state
@@ -142,7 +183,33 @@ class ConversationPersistenceService:
             if missing:
                 new_state = without_cached_proposals(new_state)
             context = self._context(saved, new_state, identifiers)
-            self.repository.complete_claimed(user_id, saved, serialize_state(new_state, identifiers), context.state)
+            pending = document.pending_booking
+            changed = (new_state.preferences != state.preferences or new_state.unresolved_fields != state.unresolved_fields
+                or new_state.activity_preferences_known != state.activity_preferences_known
+                or identifiers != document.itinerary_ids or response.cancel_booking
+                or (response.planning_result is not None and not response.reused_result))
+            if changed or context.planning_result is None or not context.planning_result.itineraries:
+                pending = None
+            booking_text, problem = None, None
+            if response.booking_requested:
+                selected = resolve_selection(response.booking_selection, request.message,
+                    context.planning_result.itineraries if context.planning_result is not None else [])
+                # Selection is never combined with an initial confirmation.
+                pending = None
+                if selected is not None:
+                    pending = make_pending(selected,
+                        original=new_state.last_result.itineraries[identifiers.index(selected.itinerary_id)])
+                    booking_text = selection_message(pending)
+                else:
+                    booking_text = "Selezione assente o ambigua: indica una sola proposta valida, per posizione, destinazione o ID."
+                    problem = BookingProblem(code="selection_required", message=booking_text)
+            elif response.cancel_booking:
+                booking_text = "Selezione annullata. Nessuna prenotazione eseguita; nessuna disponibilita riservata."
+            elif pending is not None:
+                booking_text = selection_message(pending)
+            context = self._context(saved, new_state, identifiers, pending=pending)
+            self.repository.complete_claimed(user_id, saved,
+                serialize_state(new_state, identifiers, pending_booking=pending), context.state)
             self.session.commit()
         except ItineraryCacheConflict:
             self.session.rollback()
@@ -161,8 +228,52 @@ class ConversationPersistenceService:
             status = {"timeout": 504, "invalid_response": 502, "invalid_message": 422}.get(response.error, 503)
         # A current-turn error/question/information response never masquerades
         # as a successful generation by returning the internally retained cache.
-        visible_result = context.planning_result if response.planning_result is not None else None
+        visible_result = context.planning_result if response.planning_result is not None or response.booking_requested else None
         return MessageOutcome(ChatResponse(**(context.model_dump() | {"planning_result": visible_result}),
-            message=error.message if error else response.message, questions=response.questions,
+            message=error.message if error else booking_text or response.message, questions=response.questions,
             reused_result=response.reused_result if visible_result is not None else False,
-            presentation_fallback=response.presentation_fallback, error=error), status)
+            presentation_fallback=response.presentation_fallback, error=error, booking_problem=problem), status)
+
+    @staticmethod
+    def _outcome(context, text, *, problem=None, status=200):
+        return MessageOutcome(ChatResponse(**context.model_dump(), message=text, questions=[], reused_result=False,
+            presentation_fallback=False, error=None, booking_problem=problem), status)
+
+    def _booked_outcome(self, snapshot, document, message):
+        try:
+            context = self._context(snapshot, document.conversation_state, receipt=document.booking_receipt)
+            same = exact_confirmation(message, document.booking_receipt.confirmation_message)
+            text = (f"Prenotazione SIMULATA {context.booking.booking_id} confermata nel catalogo locale. "
+                f"Itinerario {context.booking.itinerary.itinerary_id}, EUR {context.booking.itinerary.total_price:.2f}. "
+                "Per un altro viaggio crea una nuova conversazione.")
+            return self._outcome(context, text, problem=None if same else BookingProblem(code="already_booked", message=text))
+        finally:
+            self.session.rollback()
+
+    def _confirm(self, user_id, snapshot, document, message):
+        try:
+            transition = self.bookings.confirm(user_id, snapshot, document, message)
+            doc = transition.document
+            context = self._context(transition.snapshot, doc.conversation_state, doc.itinerary_ids,
+                                    pending=doc.pending_booking, receipt=doc.booking_receipt)
+            if transition.problem is not None:
+                outcome = self._outcome(context, transition.problem.message, problem=transition.problem, status=409)
+            else:
+                text = (f"Prenotazione SIMULATA {context.booking.booking_id} confermata nel catalogo locale. "
+                    f"Itinerario {doc.booking_receipt.itinerary_id}, totale EUR {context.booking.itinerary.total_price:.2f}.")
+                outcome = self._outcome(context, text)
+            self.session.commit()
+            return outcome
+        except BookingConflict:
+            self.session.rollback()
+            fresh, _, _ = self._load(user_id, snapshot.id)
+            receipt = self.document.booking_receipt
+            if fresh.state == "booked" and receipt is not None and exact_confirmation(message, receipt.confirmation_message):
+                return self._booked_outcome(fresh, self.document, message)
+            raise ConversationFailure(409, "concurrent_update", "Selezione modificata. Ricaricare la conversazione.") from None
+        except ConversationFailure:
+            self.session.rollback()
+            raise
+        except Exception:
+            self.session.rollback()
+            raise unavailable() from None

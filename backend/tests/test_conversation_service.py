@@ -20,7 +20,7 @@ COMPLETE = dict(country="it", month=3, year=2027, departure_airport="mxp",
 
 
 def extraction(intent="update_preferences", *, clear=(), ambiguous=(), clarifications=(),
-               force_regeneration=False, activity_change=None, text_change=None, **values):
+               force_regeneration=False, activity_change=None, text_change=None, selection=None, **values):
     # Translate concise test fixtures into the explicit v2 extraction contract.
     clear = list(clear)
     def operation(field, explicit):
@@ -44,7 +44,7 @@ def extraction(intent="update_preferences", *, clear=(), ambiguous=(), clarifica
     return PreferenceExtraction(intent=intent, values=ExtractedValues(**(fields | values)),
                                 activity_change=activity_change, text_change=text_change,
                                 force_regeneration=force_regeneration, clarifications=list(clarifications),
-                                clear_fields=clear, ambiguous_fields=list(ambiguous))
+                                clear_fields=clear, ambiguous_fields=list(ambiguous), selection=selection)
 
 
 class ScriptedProvider(PreferenceProvider):

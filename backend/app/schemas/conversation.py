@@ -20,7 +20,7 @@ ScalarPreferenceField = Literal[
 BudgetUnit = Literal["total", "per_person"]
 Intent = Literal[
     "update_preferences", "generate_itinerary", "modify_preferences",
-    "regenerate_itinerary", "book", "information", "off_topic",
+    "regenerate_itinerary", "book", "cancel_booking", "information", "off_topic",
 ]
 
 
@@ -60,6 +60,13 @@ class PreferenceClarification(ConversationModel):
     quote: str
 
 
+class ProposalSelection(ConversationModel):
+    """Untrusted literal selector; never authority to confirm a booking."""
+    kind: Literal["position", "destination", "itinerary_id", "cheapest"]
+    value: str
+    quote: str
+
+
 class PreferenceExtraction(ConversationModel):
     intent: Intent
     force_regeneration: bool
@@ -69,6 +76,7 @@ class PreferenceExtraction(ConversationModel):
     clear_fields: list[ScalarPreferenceField]
     ambiguous_fields: list[PreferenceField]
     clarifications: list[PreferenceClarification]
+    selection: ProposalSelection | None
 
 
 class PartialPreferences(ConversationModel):
@@ -135,6 +143,9 @@ class ConversationResponse(ConversationModel):
     planning_result: PlanningResult | None = None
     reused_result: bool = False
     presentation_fallback: bool = False
+    booking_requested: bool = False
+    booking_selection: ProposalSelection | None = None
+    cancel_booking: bool = False
     error: Literal[
         "not_configured", "timeout", "rate_limit", "provider_error",
         "invalid_response", "invalid_message", "planning_error",

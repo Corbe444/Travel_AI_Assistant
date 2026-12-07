@@ -196,6 +196,7 @@ class ItineraryPersistenceService:
             for proposal in result.itineraries:
                 self.validate(proposal, preferences, catalog)
             self.repository.supersede_proposed(user_id, conversation_id)
+            self.repository.protect_resources(result.itineraries)
             return [self.repository.insert(user_id, conversation_id, proposal) for proposal in result.itineraries]
         self.repository.supersede_proposed(user_id, conversation_id)
         return []

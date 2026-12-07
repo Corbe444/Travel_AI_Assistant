@@ -69,6 +69,19 @@ class ItineraryRepository:
             mapped(HotelAvailability, nights, joinedload(HotelAvailability.hotel)),
             mapped(ActivityAvailability, activities, joinedload(ActivityAvailability.activity)))
 
+    def protect_resources(self, proposals):
+        # FK inserts take implicit KEY SHARE locks. Take them explicitly in the
+        # booking resource order first, avoiding an opposite-order FK deadlock
+        # with a booking of another conversation. This reserves no inventory.
+        resources = (
+            (Flight, {f.flight_id for p in proposals for f in (p.outbound_flight, p.return_flight)}),
+            (HotelAvailability, {n.availability_id for p in proposals for n in p.hotel.nights}),
+            (ActivityAvailability, {d.activity.availability_id for p in proposals for d in p.days}),
+        )
+        for model, identifiers in resources:
+            self.session.scalars(select(model.id).where(model.id.in_(sorted(identifiers)))
+                .order_by(model.id).with_for_update(read=True, key_share=True)).all()
+
     def insert(self, user_id, conversation_id, proposal):
         row = Itinerary(user_id=user_id, conversation_id=conversation_id, city_id=proposal.destination.city_id,
             start_date=proposal.start_date, end_date=proposal.end_date, travelers=proposal.travelers,

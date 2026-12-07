@@ -17,7 +17,7 @@ from app.dependencies.auth import get_settings
 from app.dependencies import conversations as composition
 from app.llm.client import ProviderError
 from app.main import app
-from app.models import Conversation, User, Itinerary, ItineraryFlight, ItineraryHotel, ItineraryActivity
+from app.models import Booking, Conversation, User, Itinerary, ItineraryFlight, ItineraryHotel, ItineraryActivity
 from app.repositories.conversation_repository import ConversationRepository
 from app.schemas.chat import deserialize_state
 from app.schemas.semantic import ActivityHighlight, ItineraryPresentation
@@ -110,13 +110,14 @@ def api(monkeypatch):
                 headers.append({"Authorization": "Bearer " + logged.json()["access_token"]})
             yield TestAPI(client=client, headers=headers[0], other=headers[1], handler=handler,
                 sessions=sessions, planner_sessions=planner_sessions, providers=providers,
-                assert_released=assert_released, parallel=parallel, presentation_hook=presentation_hook)
+                assert_released=assert_released, parallel=parallel, presentation_hook=presentation_hook, emails=emails)
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)
         with SessionLocal() as session:
             ids = select(User.id).where(User.email.in_(emails))
             itinerary_ids = select(Itinerary.id).where(Itinerary.user_id.in_(ids))
+            session.execute(delete(Booking).where(Booking.user_id.in_(ids)))
             for model in (ItineraryFlight, ItineraryHotel, ItineraryActivity):
                 session.execute(delete(model).where(model.itinerary_id.in_(itinerary_ids)))
             session.execute(delete(Itinerary).where(Itinerary.user_id.in_(ids)))
@@ -145,7 +146,7 @@ def test_create_list_and_resume_are_owned_paginated_stable_and_never_call_groq(a
     with SessionLocal() as session:
         rows = session.scalars(select(Conversation).where(Conversation.id.in_([first["id"], second["id"]]))).all()
         assert len({row.user_id for row in rows}) == 1
-        assert rows[0].preferences["schema_version"] == 2
+        assert rows[0].preferences["schema_version"] == 3
         tie = datetime(2026, 12, 1, tzinfo=timezone.utc)
         session.execute(update(Conversation).where(Conversation.id.in_([row.id for row in rows])).values(updated_at=tie))
         session.commit()
@@ -243,7 +244,7 @@ def test_postgres_end_to_end_new_sessions_budget_semantics_cache_ambiguity_and_g
     refreshed = say(api, identifier, "Genera nuovamente").json()
     assert not refreshed["reused_result"] and len(api.planner_sessions) == before + 2
     booked = say(api, identifier, "Prenota tutto").json()
-    assert booked["state"] == "itinerary_proposed" and "non sono ancora disponibili" in booked["message"]
+    assert booked["state"] == "itinerary_proposed" and booked["booking_problem"]["code"] == "selection_required"
     with SessionLocal() as session:
         saved = session.get(Conversation, identifier)
         restored = deserialize_state(saved.preferences)

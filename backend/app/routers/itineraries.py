@@ -11,6 +11,7 @@ from app.rag.factory import get_semantic_search
 from app.schemas.itinerary import PlanningResult
 from app.schemas.preferences import TravelPreferences
 from app.services.itinerary_service import ItineraryService
+from app.services.detached_semantic_search import detached_search
 from app.models import User
 from app.schemas.persisted_itinerary import ItineraryPage, ItineraryStatus, PersistedItinerary
 from app.services.itinerary_persistence_service import ItineraryPersistenceService
@@ -82,7 +83,7 @@ def generate_itineraries(
     db: Annotated[Session, Depends(get_db)],
 ) -> PlanningResult:
     try:
-        return ItineraryService(db, semantic_search=get_semantic_search()).generate(preferences)
+        return ItineraryService(db, semantic_search=detached_search(db, get_semantic_search())).generate(preferences)
     except Exception:
         # Do not put database errors, connection URLs or exception text in the response.
         raise HTTPException(

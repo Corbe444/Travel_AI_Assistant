@@ -15,14 +15,16 @@ from app.services.conversation_persistence_service import ConversationPersistenc
 from app.services.conversation_service import ConversationService
 from app.services.itinerary_presenter import ItineraryPresenter
 from app.services.itinerary_service import ItineraryService
+from app.services.detached_semantic_search import detached_search
 
 
 class ScopedItineraryService:
     def generate(self, preferences, **kwargs):
+        semantic = get_semantic_search()
         with SessionLocal() as session:
             try:
                 session.execute(text("SET TRANSACTION READ ONLY"))
-                return ItineraryService(session, semantic_search=get_semantic_search()).generate(preferences, **kwargs)
+                return ItineraryService(session, semantic_search=detached_search(session, semantic)).generate(preferences, **kwargs)
             finally:
                 # This completes before ConversationService calls provider.present.
                 session.rollback()

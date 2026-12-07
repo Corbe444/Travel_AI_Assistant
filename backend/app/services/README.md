@@ -5,6 +5,8 @@ ranking. REST and manual chat also support [local semantic retrieval](../rag/REA
 Generation remains read-only. The authenticated Chat API separately coordinates
 [relational persistence](ITINERARY_PERSISTENCE.md); direct `POST /api/v1/itineraries/generate`
 does not save proposals or reserve resources.
+The [booking layer](BOOKING.md) alone updates local inventory after a separate,
+deterministically verified Chat API confirmation. No real supplier is contacted.
 
 ```python
 from datetime import datetime, timezone

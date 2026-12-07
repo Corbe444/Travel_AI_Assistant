@@ -1,5 +1,9 @@
 # Persistenza relazionale degli itinerari
 
+Questo documento descrive lo strato di generazione/persistenza. Il successivo
+[sistema di prenotazione](BOOKING.md) aggiunge JSONB v3, selezione, conferma e
+transizioni `booked`/`unavailable`; risultati correnti dei test nel relativo rapporto.
+
 ## Flusso e responsabilità
 
 La Chat API autenticata salva le nuove proposte del planner nelle tabelle già
@@ -13,7 +17,7 @@ get_current_user -> lettura conversazione e cache con ownership -> rollback
      -> planner con sessione separata READ ONLY, chiusa prima della presentazione
   -> chiusura provider
   -> CAS conversazione -> validazione -> supersessione -> nuovi itinerari/risorse
-  -> proiezione relazionale -> JSONB v2 e fase conversazione -> unico commit
+  -> proiezione relazionale -> JSONB v3 e fase conversazione -> unico commit
 ```
 
 - `repositories/itinerary_repository.py`: letture con ownership, caricamento
@@ -50,7 +54,7 @@ catalogo, neppure per una proposta ancora `proposed`.
 
 La generazione fotografa i prezzi selezionati dal planner. Il salvataggio non
 riesegue la ricerca, non applica prezzi più recenti e non prenota inventario.
-Prezzi e disponibilità dovranno essere verificati durante la futura prenotazione.
+Prezzi e disponibilità vengono verificati dal nuovo servizio durante la conferma.
 
 Lo schema esistente conserva gli snapshot economici, ma non copie storiche di
 descrizioni, nomi, capacità e orari. Questi metadati vengono letti dal catalogo
@@ -81,9 +85,11 @@ Il documento corrente ha questa struttura esterna:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "conversation_state": {"preferences": {}, "last_result": null},
-  "itinerary_ids": []
+  "itinerary_ids": [],
+  "pending_booking": null,
+  "booking_receipt": null
 }
 ```
 
@@ -109,7 +115,9 @@ Compatibilità con documenti precedenti:
 - v1 conserva preferenze, anno inferito, interessi noti, ambiguità e domanda
   precedente. La sola cache senza ID ufficiali viene rimossa dalla vista in memoria.
 - Un GET non riscrive il documento v1 né crea itinerari. Il primo messaggio salva
-  v2; quando avviene una nuova generazione, crea le identità relazionali.
+  v3; quando avviene una nuova generazione, crea le identità relazionali.
+- v2 conserva stato e identità già persistite, aggiungendo i campi di prenotazione
+  null; nessuna selezione o conferma viene inventata durante la conversione.
 - Versioni sconosciute o JSON non valido producono errore sicuro, senza cancellare
   preferenze o tentare conversioni arbitrarie.
 
@@ -129,8 +137,9 @@ Compatibilità con documenti precedenti:
 
 Le righe obsolete restano consultabili come storico. Una chiarificazione dopo
 ambiguità richiede nuove proposte: gli ID superseded non vengono riattivati.
-Non si implementano transizioni verso `booked` o `unavailable`, selezione definitiva,
-prenotazioni, pagamenti, cancellazioni o modifiche alle disponibilità.
+Lo strato di generazione non effettua transizioni verso `booked` o `unavailable`.
+Queste appartengono al nuovo servizio [BookingService](BOOKING.md), che applica
+la conferma esplicita e i lock. La generazione non modifica le disponibilità.
 
 ## Transazione, versione e ordine dei lock
 
@@ -146,12 +155,14 @@ Ordine da rispettare anche nei futuri writer/prenotazioni:
 2. Controllo dei risultati backend contro preferenze e catalogo.
 3. Lock delle vecchie righe `proposed` in ordine crescente di ID; supersessione.
 4. Inserimento delle nuove proposte nell'ordine del planner e relative risorse.
-5. Salvataggio finale di JSONB v2 con ID ordinati e fase pubblica coerente,
+5. Salvataggio finale di JSONB v3 con ID ordinati e fase pubblica coerente,
    mantenendo la versione già assegnata dal CAS.
 6. Unico commit del servizio applicativo.
 
-La futura prenotazione dovrà acquisire dopo questi lock quelli delle disponibilità
-in un ordine globale deterministico; questa fase non prende lock di inventario.
+La prenotazione acquisisce dopo questi lock quelli delle disponibilità in ordine
+globale deterministico. La generazione acquisisce soltanto i lock `FOR KEY SHARE`
+necessari alle FK, esplicitamente ordinati per Flight, HotelAvailability e
+ActivityAvailability prima degli inserimenti: nessuna riserva di inventario.
 Nessun repository esegue commit. Le scritture CAS intermedie restano invisibili
 agli altri reader fino al commit. Qualunque errore annulla JSONB, versione, stati,
 genitori e figli. Le sequenze PostgreSQL possono avanzare anche dopo rollback.
@@ -217,7 +228,7 @@ Dal backend, con PostgreSQL, JWT e Groq già configurati:
 
 Per una conversazione preesistente v1, GET conserva le preferenze ma non mostra
 offerte senza ID ufficiali; completare i requisiti e richiedere una nuova
-generazione per ottenere proposte salvate v2. Queste prove manuali chiamano Groq
+generazione per ottenere proposte salvate v3. Queste prove manuali chiamano Groq
 reale solo quando eseguite dall'utente, mai durante l'implementazione.
 
 ## Test e verifiche
@@ -269,7 +280,7 @@ Percorsi relativi a `backend`:
 | | `app/services/CONVERSATION.md` |
 | | `app/services/README.md` |
 
-Nessuna nuova prenotazione o riserva, nessuna modifica a ORM, migrazioni, dataset,
+La sola generazione non crea prenotazioni o riserve; nessuna modifica a ORM, migrazioni, dataset,
 algoritmo del planner, autenticazione, RAG o CLI. Nessuna nuova dipendenza o commit.
 Restano cache senza TTL, assenza di idempotency key e costo delle elaborazioni
 scartate nei conflitti. Se una risposta viene persa dopo il commit, ricaricare il

@@ -8,8 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.conversation import ConversationState, PartialPreferences, PreferenceField
 from app.schemas.itinerary import ItineraryProposal, PlanningIssue
 from app.schemas.persisted_itinerary import SavedProposal
+from app.schemas.booking import BookingDetail, BookingPreview, BookingProblem, BookingReceipt, PendingBooking
 
-ApplicationState = Literal["collecting_requirements", "itinerary_proposed"]
+ApplicationState = Literal["collecting_requirements", "generating_itinerary", "itinerary_proposed", "booking_in_progress", "booked"]
 
 
 class StoredConversationV1(BaseModel):
@@ -18,7 +19,7 @@ class StoredConversationV1(BaseModel):
     conversation_state: ConversationState
 
 
-class StoredConversation(BaseModel):
+class StoredConversationV2(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[2]
     conversation_state: ConversationState
@@ -32,24 +33,33 @@ class StoredConversation(BaseModel):
         return values
 
 
+class StoredConversation(StoredConversationV2):
+    schema_version: Literal[3]
+    pending_booking: PendingBooking | None = None
+    booking_receipt: BookingReceipt | None = None
+
+
 def without_cached_proposals(state):
     return state.model_copy(update={"last_result": None, "last_planned_preferences": None,
         "last_text_preferences": [], "last_presentation": None, "last_presentation_fallback": False})
 
 
-def serialize_state(state: ConversationState, itinerary_ids=()) -> dict:
-    return StoredConversation(schema_version=2, conversation_state=state,
-                              itinerary_ids=list(itinerary_ids)).model_dump(mode="json")
+def serialize_state(state: ConversationState, itinerary_ids=(), *, pending_booking=None, booking_receipt=None) -> dict:
+    return StoredConversation(schema_version=3, conversation_state=state, itinerary_ids=list(itinerary_ids),
+        pending_booking=pending_booking, booking_receipt=booking_receipt).model_dump(mode="json")
 
 
 def deserialize_document(payload: dict) -> StoredConversation:
     if payload == {}:
-        return StoredConversation(schema_version=2, conversation_state=ConversationState())
+        return StoredConversation(schema_version=3, conversation_state=ConversationState())
     if payload.get("schema_version") == 1:
         old = StoredConversationV1.model_validate(payload)
         # Preserve every requirement/context flag, but do not promote unsaved v1
         # offers to official itineraries or reuse them without fresh generation.
-        return StoredConversation(schema_version=2, conversation_state=without_cached_proposals(old.conversation_state))
+        return StoredConversation(schema_version=3, conversation_state=without_cached_proposals(old.conversation_state))
+    if payload.get("schema_version") == 2:
+        old = StoredConversationV2.model_validate(payload)
+        return StoredConversation(schema_version=3, conversation_state=old.conversation_state, itinerary_ids=old.itinerary_ids)
     return StoredConversation.model_validate(payload)
 
 
@@ -96,6 +106,8 @@ class ConversationDetail(ConversationSummary):
     previous_question: str | None
     planning_result: PublicPlanningResult | None
     requires_regeneration: bool = False
+    pending_booking: BookingPreview | None = None
+    booking: BookingDetail | None = None
 
 
 class ConversationPage(BaseModel):
@@ -116,3 +128,4 @@ class ChatResponse(ConversationDetail):
     reused_result: bool
     presentation_fallback: bool
     error: ChatError | None
+    booking_problem: BookingProblem | None = None

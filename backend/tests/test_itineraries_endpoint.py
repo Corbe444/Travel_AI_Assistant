@@ -56,7 +56,10 @@ def test_generation_uses_validated_preferences_and_injected_session(api):
     response = client.post(URL, json=REQUEST)
     assert response.status_code == 200
     assert PlanningResult.model_validate(response.json()) == service.generate.return_value
-    factory.assert_called_once_with(session, semantic_search=itineraries.get_semantic_search())
+    factory.assert_called_once()
+    assert factory.call_args.args == (session,)
+    adapter = factory.call_args.kwargs["semantic_search"]
+    assert adapter.session is session and adapter.delegate is itineraries.get_semantic_search()
     service.generate.assert_called_once_with(TravelPreferences(**REQUEST))
     prefs = service.generate.call_args.args[0]
     assert prefs.country == "IT" and prefs.departure_airport == "MXP"

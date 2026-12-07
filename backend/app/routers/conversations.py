@@ -46,16 +46,21 @@ def detail(conversation_id: ConversationId, user: CurrentUser, service: Service)
 
 
 @router.post("/{conversation_id}/messages", response_model=ChatResponse, summary="Invia un messaggio",
-    description="Elabora un messaggio e salva atomicamente contesto e nuove proposte relazionali con itinerary_id. "
-        "La cache conserva gli ID; rigenerazione e requisiti incompatibili rendono superseded le vecchie proposte. Nessuna prenotazione. "
-        "Su 409 ricaricare il contesto: nessun retry LLM automatico. Errori infrastrutturali usano status distinti da HTTP 200.",
+    description="Genera proposte, seleziona un itinerario e conferma prenotazioni SIMULATE nel catalogo locale. "
+        "La selezione restituisce pending_booking con riepilogo e confirmation_message: copiarlo esattamente in una richiesta successiva. "
+        "Un semplice si, una citazione o un ID senza codice non confermano. Nessuna riserva durante la selezione. "
+        "Su 409 ricaricare il contesto: nessun retry LLM automatico. Prezzi/orari/risorse cambiati richiedono nuove proposte. "
+        "Conversazioni booked restituiscono la prenotazione esistente; per un altro viaggio creare una nuova conversazione.",
     responses={404: {"description": "Conversazione inesistente o non accessibile."},
-        409: {"description": "Aggiornamento concorrente: ricaricare il contesto."},
+        409: {"description": "Conflitto di versione (detail) oppure proposta/prezzi/risorse cambiati (ChatResponse con booking_problem)."},
         502: {"model": ChatResponse, "description": "Risposta del provider non valida."},
         503: {"description": "Provider, generazione o persistenza non disponibili."},
         504: {"model": ChatResponse, "description": "Timeout del provider."}})
 def message(conversation_id: ConversationId, request: Annotated[ChatMessage, Body(openapi_examples={
-    "spagna": {"summary": "Inizio del dialogo", "value": {"message": "Vorrei andare in Spagna a giugno"}}})],
+    "spagna": {"summary": "Inizio del dialogo", "value": {"message": "Vorrei andare in Spagna a giugno"}},
+    "selezione": {"summary": "Selezione senza prenotazione", "value": {"message": "Vorrei prenotare il primo itinerario."}},
+    "conferma": {"summary": "Copiare ID/codice da pending_booking.confirmation_message della propria selezione",
+        "value": {"message": "Confermo la prenotazione dell'itinerario 102, codice a1b2c3d4e5f6."}}})],
     user: CurrentUser, service: Service, response: Response):
     outcome = execute(lambda: service.message(user.id, conversation_id, request.message))
     response.status_code = outcome.status

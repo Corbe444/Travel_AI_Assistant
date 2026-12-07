@@ -29,7 +29,7 @@ def extracted():
     return PreferenceExtraction(intent="update_preferences", values=ExtractedValues(
         **(dict.fromkeys(ExtractedValues.model_fields) | {"travelers": 2})),
         activity_change={"operation": "keep", "values": []}, text_change={"operation": "keep", "values": []},
-        force_regeneration=False, clarifications=[], clear_fields=[], ambiguous_fields=[])
+        force_regeneration=False, clarifications=[], clear_fields=[], ambiguous_fields=[], selection=None)
 
 
 def envelope(content=None, *, finish="stop", choices=True):

@@ -52,7 +52,7 @@ def test_jsonb_round_trip_preserves_decimals_dates_semantic_context_and_cache():
     response = engine.respond("Tutti i requisiti")
     state = response.state.model_copy(update={"unresolved_fields": ["text_preferences"], "previous_question": "Quali interessi?"})
     encoded = serialize_state(state)
-    assert set(encoded) == {"schema_version", "conversation_state", "itinerary_ids"}
+    assert set(encoded) == {"schema_version", "conversation_state", "itinerary_ids", "pending_booking", "booking_receipt"}
     restored = deserialize_state(json.loads(json.dumps(encoded)))
     assert restored == state and restored.preferences.budget_amount == Decimal("1000.00")
     assert isinstance(restored.last_result.itineraries[0].costs.total, Decimal)

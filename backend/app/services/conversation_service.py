@@ -60,15 +60,17 @@ class ConversationService:
             return ConversationResponse(state=state, error="invalid_response",
                                         message=ERROR_MESSAGES["invalid_response"])
 
-        if extraction.intent == "book":
-            return ConversationResponse(state=state, message="Ho riconosciuto la richiesta di prenotazione. "
-                                        "Le prenotazioni non sono ancora disponibili; nessuna operazione eseguita.")
+        if extraction.intent in {"book", "cancel_booking"}:
+            return ConversationResponse(state=state, booking_requested=extraction.intent == "book",
+                booking_selection=extraction.selection, cancel_booking=extraction.intent == "cancel_booking",
+                message="La CLI senza persistenza non puo effettuare prenotazioni; nessuna operazione eseguita. "
+                        "La Chat API richiede selezione e successiva conferma esplicita.")
         if extraction.intent == "off_topic":
             return ConversationResponse(state=state, message="Posso aiutarti a definire preferenze e generare "
                                         "itinerari dal catalogo sintetico.")
         if extraction.intent == "information":
             return ConversationResponse(state=state, message="Genero fino a tre proposte dal catalogo sintetico "
-                                        "con voli, albergo e attivita. Non effettuo prenotazioni. "
+                                        "con voli, albergo e attivita. La Chat API supporta prenotazioni simulate con conferma esplicita. "
                                         "Servono nazione, mese e anno, aeroporto, durata, viaggiatori, budget e unita.")
 
         state, notices = self.preferences.apply(state, extraction, context.current_date, message=message)

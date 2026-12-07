@@ -7,6 +7,8 @@ I messaggi completi non vengono archiviati come storico.
 La Chat API salva inoltre le proposte nelle quattro tabelle itinerario esistenti:
 vedere [persistenza relazionale](ITINERARY_PERSISTENCE.md) per snapshot, ciclo di
 vita, letture REST e procedura Swagger completa.
+Le [prenotazioni simulate](BOOKING.md) estendono questo flusso con JSONB v3,
+selezione, conferma deterministica e transazione sulle disponibilità locali.
 
 ## Flusso e responsabilità
 
@@ -19,7 +21,7 @@ JWT / get_current_user
           -> ScopedItineraryService: sessione separata READ ONLY
        -> UPDATE condizionato alla versione dello snapshot
        -> validazione / supersessione / inserimento itinerari e risorse
-       -> JSONB v2 con collegamenti ordinati agli itinerary_id
+       -> JSONB v3 con collegamenti ordinati agli itinerary_id e selezione pendente
        -> commit
     -> DTO pubblico
 ```
@@ -42,8 +44,10 @@ ORM caricati dalla dependency di autenticazione.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "itinerary_ids": [],
+  "pending_booking": null,
+  "booking_receipt": null,
   "conversation_state": {
     "preferences": {
       "country": null,
@@ -98,13 +102,15 @@ esplicita: non viene ignorata una versione sconosciuta.
 La versione 1 è supportata: si conservano preferenze, flag, ambiguità e domanda
 precedente, scartando soltanto la cache priva di identità relazionali. Il GET non
 riscrive il documento e segnala `requires_regeneration` quando i requisiti sono
-completi. Il successivo messaggio salva v2; una nuova generazione crea gli ID.
+completi. Il successivo messaggio salva v3; una nuova generazione crea gli ID.
+La versione 2 conserva cache e ID, senza una selezione implicitamente autorizzata.
+La versione 3 aggiunge proposta originale/codice pendenti e ricevuta idempotente.
 
 Il JSONB può contenere `last_result` con offerte strutturate perché serve alla
 cache del dialogo. Ogni nuova generazione della chat salva `itineraries` e le
 tre associazioni `itinerary_*` nella stessa transazione del JSONB. I prezzi
 ufficiali vengono ricostruiti dalle righe relazionali; la cache non può sostituirli.
-Non si inseriscono `bookings`. Il risultato rimane uno snapshot, senza riserva di
+La sola generazione non inserisce `bookings`. Il risultato rimane uno snapshot, senza riserva di
 disponibilità. La cache non ha scadenza
 automatica o refresh dell'inventario; una richiesta esplicita di rigenerazione
 avvia una nuova ricerca. Una verifica aggiornata della disponibilità sarà
@@ -133,6 +139,7 @@ Ogni proposta pubblica contiene `itinerary_id` e stato `proposed`; il dettaglio
 segnala `requires_regeneration` se manca una cache ufficiale con requisiti completi.
 La risposta del messaggio aggiunge `message`, `questions`, `reused_result`,
 `presentation_fallback` e `error` (`null` oppure codice/messaggio sanitizzati).
+Le risposte includono anche `pending_booking`, `booking` e `booking_problem`.
 Le proposte sono quelle ufficiali del planner, con prezzi/date/risorse verificati.
 
 `PublicPlanningResult` contiene soltanto itinerari, cause strutturate e indicatore
@@ -149,7 +156,7 @@ sia in POST; nessuna chiamata LLM avviene prima del controllo di proprietà.
 
 ## Stati applicativi
 
-Si salvano solo `collecting_requirements` e `itinerary_proposed`. Il secondo
+Durante la generazione si salvano `collecting_requirements` e `itinerary_proposed`. Il secondo
 richiede requisiti completi/non ambigui e almeno una proposta della cache
 compatibile con le attuali preferenze strutturate e semantiche. Cache precedente
 con requisiti dubbi viene invalidata e le proposte diventano `superseded`;
@@ -160,9 +167,12 @@ di raccolta/attesa di nuove indicazioni, anche quando `missing_fields` è vuoto.
 `generating_itinerary` è soltanto una fase di elaborazione della richiesta:
 non viene scritto un marcatore anticipato nel DB. Un crash/timeout non può quindi
 lasciare nuove conversazioni bloccate indefinitamente in quello stato.
-Le richieste di prenotazione sono riconosciute dal servizio esistente, ma non
-avanzano verso `booking_in_progress`/`booked`. Messaggi su eventuali righe già
-in quei due stati sono rifiutati con 409 `unsupported_state`.
+La selezione valida salva `booking_in_progress`, senza riservare inventario.
+La conferma esatta con codice, in una richiesta successiva, ricontrolla risorse,
+prezzi e orari sotto lock e salva atomicamente `booked` e la prenotazione
+`confirmed`. Una conversazione booked non può tornare alla generazione; restituisce
+la prenotazione esistente. Righe legacy incoerenti senza ricevuta non autorizzano
+operazioni di prenotazione. Tutti i dettagli sono in [BOOKING.md](BOOKING.md).
 
 ## Concorrenza e durata delle transazioni
 
@@ -307,6 +317,8 @@ La precedente baseline comprendeva 380 test distinti. Dopo l'integrazione
 relazionale la suite ordinaria conta **410 passati**, con il solo embedding reale
 opt-in eseguito separatamente offline. Risultati correnti, nuovi test e comandi
 sono documentati in [ITINERARY_PERSISTENCE.md](ITINERARY_PERSISTENCE.md).
+La baseline successiva è di 411 test distinti; il sistema di prenotazione aggiunge
+le verifiche descritte nel [rapporto aggiornato](BOOKING.md).
 
 File introdotti nella precedente implementazione Chat API: `app/repositories/conversation_repository.py`,
 `app/services/conversation_persistence_service.py`, `app/schemas/chat.py`,

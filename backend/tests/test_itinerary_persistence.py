@@ -120,7 +120,7 @@ def test_v1_upgrade_preserves_requirements_and_ambiguity_but_drops_unpersisted_o
         "unresolved_fields": ["text_preferences"], "previous_question": "Quali interessi?"})
     old = {"schema_version": 1, "conversation_state": state.model_dump(mode="json")}
     upgraded = deserialize_document(old)
-    assert upgraded.schema_version == 2 and upgraded.itinerary_ids == []
+    assert upgraded.schema_version == 3 and upgraded.itinerary_ids == []
     assert upgraded.conversation_state.preferences == state.preferences
     assert upgraded.conversation_state.unresolved_fields == state.unresolved_fields
     assert upgraded.conversation_state.previous_question == state.previous_question

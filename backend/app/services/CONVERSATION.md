@@ -86,7 +86,9 @@ there is no automatic inventory refresh or expiry in this phase. Incomplete or
 ambiguous requirements never return proposals. The previous request/result cache
 is retained internally to avoid regeneration if clarification restores exactly
 the same requirements. Information, off-topic and booking intents
-never call the planner; bookings are acknowledged without execution.
+never call the planner. Booking extraction returns a literal selector/cancellation
+signal; only the persisted [Chat API booking layer](BOOKING.md) can select a saved
+proposal and execute a separately confirmed simulated booking. The CLI cannot book.
 
 Serialize with `state.model_dump(mode="json")` for JSONB compatibility and restore
 with `ConversationState.model_validate(payload)`. The state includes the cached

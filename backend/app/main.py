@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from app.routers.auth import router as auth_router
 from app.routers.conversations import router as conversations_router
 from app.routers.itineraries import router as itineraries_router
+from app.routers.bookings import router as bookings_router
 
 app = FastAPI(
     title="Travel AI Assistant",
@@ -16,6 +17,7 @@ app = FastAPI(
 app.include_router(itineraries_router)
 app.include_router(auth_router)
 app.include_router(conversations_router)
+app.include_router(bookings_router)
 
 
 @app.exception_handler(RequestValidationError)
