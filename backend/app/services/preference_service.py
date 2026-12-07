@@ -1,6 +1,7 @@
 """Apply explicit patches, preserve omissions, validate before deterministic planning."""
 
 from datetime import date
+import re
 
 from pydantic import ValidationError
 
@@ -23,13 +24,64 @@ REQUIRED_FIELDS = tuple(field for field in FIELD_QUESTIONS
                         if field not in {"activity_preferences", "text_preferences"})
 
 
+def _mentions_total_budget(message: str) -> bool:
+    """Recognize affirmative budget units, rather than totals of people/days.
+
+    Bind each expression to its nearest subject, not to any amount in the
+    sentence. Punctuation/contrasts delimit negation without splitting decimals.
+    """
+    message = " ".join(message.casefold().split())
+    units = (r"\b(?:in (?:totale|tutto)|totale|total|overall|complessiv[oaie]|"
+             r"complessivamente|per tutti|per (?:tutto il|l['’]intero) (?:gruppo|viaggio))\b")
+    subjects = (r"(?P<money>\b(?:budget|importo|spesa|euro|eur)\b|€)|"
+                r"(?P<count>\b(?:siamo|saremo|viaggiamo|viaggeremo|persone|viaggiatori|travelers|people|"
+                r"giorni|notti|durata|days|nights)\b)")
+    count_after = (r"\s*(?:siamo|saremo|viaggiamo|viaggeremo|(?:\d+|uno|una|due|tre|quattro|cinque|sei|"
+                   r"sette|otto|nove|dieci)\s+(?:persone|viaggiatori|giorni|notti))\b")
+    boundaries = (r"[;!?]|(?<!\d)[.,]|[.,](?!\d)|\b(?:ma|però|invece)\b|"
+                  r"\be (?=(?:il|la|un|una|budget|siamo|saremo|viaggiamo|ho|abbiamo|non)\b)")
+    for clause in re.split(boundaries, message):
+        for unit in re.finditer(units, clause):
+            before, after = clause[:unit.start()], clause[unit.end():]
+            if re.search(r"\b(?:non|no|not|senza)\b", before):
+                continue
+            previous = list(re.finditer(subjects, before))
+            if previous and previous[-1].lastgroup == "count":
+                continue
+            if re.match(count_after, after):
+                continue
+            return True
+    return False
+
+
+def _resolve_budget_unit(values, unresolved, inferred, *, allow_inference=True):
+    # Only a known, valid single traveler makes the two budget units equivalent.
+    single_budget = (values["travelers"] == 1 and values["budget_amount"] is not None
+                     and not unresolved.intersection({"travelers", "budget_amount"}))
+    if inferred and not single_budget:
+        values["budget_unit"], inferred = None, False
+    if (allow_inference and single_budget
+            and (values["budget_unit"] is None or inferred)):
+        values["budget_unit"], inferred = "total", True
+        unresolved.discard("budget_unit")
+    return inferred
+
+
 class PreferenceService:
     def apply(self, state: ConversationState, extraction: PreferenceExtraction, today: date,
               *, message: str | None = None):
         # Generation is a control command, never evidence of new preferences.
         # Ignore even a provider that echoes old values or invents clarification.
         if extraction.intent in {"generate_itinerary", "regenerate_itinerary"}:
-            return state, []
+            # Normalize older saved states too, without accepting provider patches.
+            values = state.preferences.model_dump()
+            unresolved = set(state.unresolved_fields)
+            inferred = _resolve_budget_unit(values, unresolved, state.budget_unit_inferred)
+            return state.model_copy(update={
+                "preferences": PartialPreferences.model_validate(values),
+                "budget_unit_inferred": inferred,
+                "unresolved_fields": [field for field in FIELD_QUESTIONS if field in unresolved],
+            }), []
         values = state.preferences.model_dump()
         unresolved = set(state.unresolved_fields)
         ambiguous = set(extraction.ambiguous_fields)
@@ -39,12 +91,21 @@ class PreferenceService:
         blocked = ambiguous | conflicts
         unresolved.update(blocked)
         inferred = state.year_inferred
+        budget_inferred = state.budget_unit_inferred
         activities_known = state.activity_preferences_known
         notices = []
         normalize = lambda value: " ".join(value.casefold().split())
         current_message = normalize(message or "")
         clarified = {item.field for item in extraction.clarifications
                      if normalize(item.quote) and normalize(item.quote) in current_message}
+
+        # A provider may echo the assumed total when only travelers changed.
+        # Keep its provenance unless the user actually confirms the budget unit.
+        assumed_total = (budget_inferred or (values["budget_unit"] is None
+                         and patch.get("travelers", values["travelers"]) == 1))
+        if (assumed_total and patch.get("budget_unit") == "total"
+                and not _mentions_total_budget(current_message)):
+            patch.pop("budget_unit")
 
         for field, change in (("activity_preferences", extraction.activity_change),
                               ("text_preferences", extraction.text_change)):
@@ -85,6 +146,11 @@ class PreferenceService:
                 activities_known = True
             if field == "year":
                 inferred = False
+            if field == "budget_unit":
+                budget_inferred = False
+
+        budget_inferred = _resolve_budget_unit(values, unresolved, budget_inferred,
+            allow_inference="budget_unit" not in cleared and "budget_unit" not in conflicts)
 
         # An inferred year belongs to its month. Explicit years remain contextual.
         if values["month"] is None and inferred:
@@ -106,6 +172,7 @@ class PreferenceService:
         preferences = PartialPreferences.model_validate(values)
         return state.model_copy(update={
             "preferences": preferences, "year_inferred": inferred,
+            "budget_unit_inferred": budget_inferred,
             "activity_preferences_known": activities_known,
             "unresolved_fields": [field for field in FIELD_QUESTIONS if field in unresolved],
         }), notices

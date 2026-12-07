@@ -45,7 +45,9 @@ class ConversationService:
             return ConversationResponse(state=state, error="invalid_message",
                                         message="Invia un messaggio tra 1 e 8000 caratteri.")
         context = ExtractionContext(
-            preferences=state.preferences.model_copy(deep=True), previous_question=state.previous_question,
+            # Do not present an assumption as an explicitly collected unit.
+            preferences=state.preferences.model_copy(deep=True, update={"budget_unit": None}
+                if state.budget_unit_inferred else {}), previous_question=state.previous_question,
             current_date=today or date.today(), supported_categories=sorted(ACTIVITY_CATEGORIES),
             unresolved_fields=state.unresolved_fields,
             activity_preferences_known=state.activity_preferences_known,

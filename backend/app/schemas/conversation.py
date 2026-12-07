@@ -117,6 +117,7 @@ class ConversationState(ConversationModel):
     preferences: PartialPreferences = Field(default_factory=PartialPreferences)
     activity_preferences_known: bool = False
     year_inferred: bool = False
+    budget_unit_inferred: bool = False
     unresolved_fields: list[PreferenceField] = Field(default_factory=list)
     previous_question: str | None = None
     last_planned_preferences: TravelPreferences | None = None

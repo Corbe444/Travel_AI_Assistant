@@ -53,7 +53,13 @@ The backend validates semantic constraints separately from the extraction schema
 
 Original EUR budget and `total`/`per_person` unit remain in partial preferences.
 Changing travelers recalculates the total using Decimal, with NUMERIC(12,2)
-validation. An unspecified budget unit prompts a question. Activity interests
+validation. With one known traveler and a valid amount, an unspecified unit is
+deterministically assumed to be `total`, without a clarification question.
+Private `budget_unit_inferred` provenance survives JSONB round trips; changing or
+clearing the traveler count invalidates this assumption and requires a unit for
+multiple travelers. Explicit units remain contextual. Echoing the assumed total
+does not make it explicit; inferred units are omitted from extraction context.
+With multiple travelers an unspecified unit still prompts a question. Activity interests
 must be communicated before first generation, as categories, qualitative text or
 an explicit empty preference list. `activity_preferences_known` records this
 distinction. Text preferences influence semantic ranking without changing hard
