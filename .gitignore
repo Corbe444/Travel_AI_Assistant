@@ -224,3 +224,13 @@ __marimo__/
 
 # Local semantic index and downloaded embedding models
 /vector_data/
+
+# Frontend dependencies, output, local environment and tooling caches
+node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/.vite/
+frontend/*.tsbuildinfo
+frontend/.env*
+!frontend/.env.example
+frontend/.npmrc
