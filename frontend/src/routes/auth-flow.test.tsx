@@ -18,6 +18,7 @@ function mockHttp() {
     if (url.endsWith('/login')) return json(token)
     if (url.endsWith('/register')) return json(profile, 201)
     if (url.endsWith('/me')) return json(profile)
+    if (url.includes('/conversations?')) return json({ items: [], total: 0, limit: 20, offset: 0 })
     throw new Error('Unexpected mocked route')
   })
   vi.stubGlobal('fetch', handler)
@@ -52,7 +53,7 @@ describe('authentication and routing', () => {
     await user.click(screen.getByRole('button', { name: 'Logout' }))
     expect(await screen.findByRole('heading', { name: 'Bentornato, esploratore.' })).toBeInTheDocument()
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull()
-    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/auth/'))).toHaveLength(2)
   })
 
   it('returns to bookings after an intercepted login and navigates to the chat', async () => {
@@ -70,7 +71,9 @@ describe('authentication and routing', () => {
     sessionStore.set({ accessToken: 'restored', expiresAt: Date.now() + 60_000 }, 'login')
     renderApp()
     expect(await screen.findByRole('heading', { name: /Ciao, Giulia/ })).toBeInTheDocument()
-    expect(fetcher).toHaveBeenCalledExactlyOnceWith('/api/v1/auth/me', expect.objectContaining({ method: 'GET' }))
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/auth/'))).toEqual([
+      ['/api/v1/auth/me', expect.objectContaining({ method: 'GET' })],
+    ])
   })
 
   it('rejects a locally expired session without a network request', async () => {
@@ -121,7 +124,7 @@ describe('authentication and routing', () => {
     expect(sessionStore.get()?.accessToken).toBe('retryable')
     await userEvent.click(screen.getByRole('button', { name: 'Riprova' }))
     expect(await screen.findByRole('heading', { name: /Ciao, Giulia/ })).toBeInTheDocument()
-    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/auth/'))).toHaveLength(2)
   })
 
   it.each([401, 503, 0])('shows a comprehensible login error for %s, without exposing internals', async status => {

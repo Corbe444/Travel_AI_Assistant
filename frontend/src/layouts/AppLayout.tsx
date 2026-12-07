@@ -3,9 +3,12 @@ import { NavLink, Outlet, useLocation } from 'react-router'
 import { ArrowUpRight, Compass, LogOut, Menu, MessageSquare, Ticket, X } from 'lucide-react'
 import { Brand } from '../components/Brand'
 import { useAuth } from '../hooks/useAuth'
+import { ConversationList } from '../components/ConversationList'
+import { useConversations } from '../hooks/useConversations'
 
 export function AppLayout() {
   const { user, logout } = useAuth()
+  const { createError } = useConversations()
   const [open, setOpen] = useState(false)
   const location = useLocation()
   useEffect(() => {
@@ -23,10 +26,7 @@ export function AppLayout() {
           <NavLink to="/chat" onClick={() => setOpen(false)}><MessageSquare size={19} aria-hidden="true" /> Chat <ArrowUpRight className="nav-arrow" size={15} aria-hidden="true" /></NavLink>
           <NavLink to="/bookings" onClick={() => setOpen(false)}><Ticket size={19} aria-hidden="true" /> Le mie prenotazioni</NavLink>
         </nav>
-        <div className="conversation-space"><div className="section-label">CONVERSAZIONI <span>PRESTO</span></div>
-          <span className="conversation-line" /><p>Le tue idee di viaggio,<br />presto tutte qui.</p>
-          <small>Uno spazio per ritrovare ogni nuova direzione.</small>
-        </div>
+        <ConversationList onNavigate={() => setOpen(false)} />
         <div className="sidebar-bottom"><div className="local-badge"><span /> Il tuo spazio personale</div>
           <div className="profile"><span className="avatar" aria-hidden="true">{user?.name.slice(0, 1).toUpperCase()}</span>
             <div className="profile-text"><strong>{user?.name}</strong><span>{user?.email}</span></div>
@@ -37,7 +37,10 @@ export function AppLayout() {
     </aside>
     <div className="workspace">
       <header className="workspace-header"><span><Compass size={17} aria-hidden="true" /> Il tuo spazio di viaggio</span><span className="workspace-tag">TRAVEL AI ASSISTANT</span></header>
-      <main id="main-content" className="workspace-main" tabIndex={-1}><Outlet /></main>
+      <main id="main-content" className="workspace-main" tabIndex={-1}>
+        {createError && <p role="alert" className="notice error">{createError}</p>}
+        <Outlet />
+      </main>
       <footer className="workspace-footer"><span>Ogni viaggio, una nuova prospettiva.</span><span>Travel AI Assistant</span></footer>
     </div>
   </div>

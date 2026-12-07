@@ -1,8 +1,9 @@
-# Travel AI Assistant — Frontend, fase 1
+# Travel AI Assistant — Frontend, fase 2
 
-SPA React/TypeScript per autenticazione e struttura dell'area personale.
-Le pagine `/chat` e `/bookings` sono **placeholder protetti**: non inviano messaggi,
-non recuperano itinerari/prenotazioni e non eseguono operazioni di prenotazione.
+SPA React/TypeScript con autenticazione, chat, proposte e prenotazione simulata.
+`/chat` crea un viaggio; `/chat/:conversationId` recupera il contesto dal backend
+anche dopo refresh. `/bookings` resta un placeholder protetto: la dashboard
+completa delle prenotazioni appartiene alla fase successiva.
 
 ## Requisiti e versioni
 
@@ -91,7 +92,7 @@ Riavviare Vite dopo un cambio delle variabili; per la build sono risolte al buil
 
 Per un deploy reale, servire `dist` tramite HTTPS, impostare un reverse proxy
 `/api` verso il backend e il fallback SPA a `index.html` per `/login`, `/chat`,
-`/register` e `/bookings`. Il server Vite preview è per verifiche locali.
+`/register`, `/chat/:conversationId` e `/bookings`. Il server Vite preview è per verifiche locali.
 
 ## Struttura e responsabilità
 
@@ -99,16 +100,16 @@ Per un deploy reale, servire `dist` tramite HTTPS, impostare un reverse proxy
 frontend/
   public/favicon.svg
   src/
-    api/                 # Fetch centralizzato, errori e contratti auth
-    components/          # Brand, input, password, artwork, gate sessione
-    context/             # AuthContext e AuthProvider
-    hooks/useAuth.ts
+    api/                 # Fetch, auth, conversations e dettaglio itinerario
+    components/          # Componenti auth, chat, preferenze, card e dettagli
+    context/             # AuthProvider e ConversationsProvider
+    hooks/               # useAuth e useConversations
     layouts/             # AuthLayout e AppLayout responsive con sidebar
-    pages/               # Form auth e placeholder chat/prenotazioni
+    pages/               # Form auth, ChatPage e placeholder prenotazioni
     routes/              # Guard protetti/pubblici e routing
     styles/global.css
-    types/auth.ts        # DTO corrispondenti agli schemi Pydantic
-    utils/               # Sessione e validazione form
+    types/               # auth.ts e travel.ts, DTO pubblici Pydantic
+    utils/               # Sessione, validazione, formattazione e messaggi sicuri
     test/setup.ts
     main.tsx
   .env.example
@@ -172,7 +173,7 @@ un gate con Riprova o Torna al login, senza mostrare contenuti protetti.
 
 `/chat` e `/bookings` richiedono una sessione verificata. Un utente autenticato
 che apre direttamente login/registrazione viene portato alla chat. Se il login
-è stato richiesto entrando in `/bookings`, si ritorna a tale percorso; sono ammessi
+è stato richiesto entrando in `/bookings` o `/chat/:conversationId`, si ritorna a tale percorso; sono ammessi
 soltanto percorsi interni noti, senza open redirect.
 
 Logout elimina profilo/token locali e impedisce risposte asincrone obsolete di
@@ -200,57 +201,232 @@ npm.cmd run preview
 
 Anteprima build: `http://127.0.0.1:4173`. Per fermare test in watch/preview: Ctrl+C.
 
-**Verifiche eseguite:** TypeScript strict, lint senza warning, 38 test frontend
-passati, build di produzione riuscita e `git diff --check`. I test simulano tutte
-le risposte HTTP: client JSON/Bearer/errori/rete, login, registrazione, 409/422,
-AuthContext, ripresa, scadenza, 401 successivi, retry, race logout, route protette,
-logout, password visibile/nascosta e invii multipli. Nessuna chiamata Groq reale.
+## Chat: componenti e stato
 
-Login/registrazione pubblici verificati visualmente in Chrome. Il controllo
-automatico completo auth usa HTTP simulato; nessun account reale creato durante
-l'implementazione. La verifica manuale su backend reale è descritta sotto.
-Proxy verificato anche con backend locale avviato: `/auth/me` senza Bearer → 401,
-login senza campi → 422; `/bookings` servito dal fallback SPA → 200.
-Non sono stati modificati file backend: confronto hash su tutti i 117 file
-versionati invariato. La suite backend non è stata rieseguita: nessun cambio di
-configurazione/backend da verificare. La precedente baseline resta 493 test.
+`ConversationsProvider` vive nel layout autenticato: conserva pagina dell'elenco,
+creazione in corso e messaggi in memoria indicizzati per ID. Si smonta al logout,
+quindi i dati della chat non passano a un altro account. Nessun messaggio,
+preferenza o codice di conferma viene aggiunto a sessionStorage/localStorage.
+La strategia JWT della fase 1 rimane invariata.
 
-## Procedura manuale
+`ConversationChat`, montato con `key={conversationId}`, recupera sempre lo stato
+ufficiale tramite GET prima di abilitare l'invio. Gestisce messaggi, draft,
+richiesta attiva, stato recuperato, metadati dell'ultima risposta e dettaglio aperto.
+Il contesto server non viene ricavato dal testo dell'assistente.
 
-1. Avviare backend e frontend come sopra; aprire `/chat` senza sessione:
-   deve apparire il login. Lo stesso vale per `/bookings`.
-2. Aprire Registrati. Provare nome/email mancanti o password sotto 12 caratteri:
-   errori sul form, senza invio. Verificare Mostra/Nascondi password.
-3. Registrare un account di sviluppo usando un'email propria/dedicata e una
-   password valida. Dopo il 201 verificare il ritorno al login con email
-   precompilata e messaggio di successo, senza login implicito.
-4. Accedere prima con password errata: messaggio credenziali non corrette.
-   Poi usare le credenziali corrette: chat placeholder, nome dell'utente,
-   navigazione e Logout. Il backend deve essere raggiungibile sulla porta 8000.
-5. Aprire Le mie prenotazioni: placeholder coerente, nessuna prenotazione caricata
-   o modificata. Aggiornare la pagina: sessione ripristinata tramite `/me`.
-6. Verificare menu espandibile su viewport stretto e navigazione con Tab/Enter.
-7. Eseguire Logout: ritorno al login; tentare `/chat` e il pulsante Indietro:
-   nessun contenuto protetto deve risultare accessibile.
-8. Riprovare la stessa registrazione: 409 con messaggio email già registrata.
-9. Fermare il backend: accesso mostra indisponibilità; una ripresa di sessione
-   mostra il gate con Riprova. Riavviare backend e riprovare.
-10. Per testare scadenza senza cambiare configurazione backend, in DevTools del
-    proprio browser eliminare il valore di sessione oppure, con pagina ricaricata,
-    impostare nel record `expiresAt` una data passata e ricaricare. La sessione
-    deve essere rimossa e richiesto un nuovo login. Le race/401 sono coperte dai test.
+| File/componente | Responsabilità |
+| --- | --- |
+| `types/travel.ts` | DTO pubblici di chat, preferenze, planner, itinerari e prenotazione |
+| `api/conversations.ts` | Cinque endpoint previsti, deadline chat, riconoscimento del corpo ChatResponse anche su errori HTTP |
+| `context/ConversationsProvider.tsx`, `conversations-context.ts`, `hooks/useConversations.ts` | Stato condiviso dell'elenco e trascrizioni locali |
+| `ConversationList` | Nuova conversazione, titoli deterministici `Conversazione #ID`, ordine aggiornamento DESC/ID DESC, badge booked e pagine da 20 |
+| `ConversationChat` | Dialogo, recupero, errori, selezione e conferma esplicita |
+| `PreferencesSummary` | Raccolta e chiarimenti, budget complessivo/per persona, anno dedotto; modifiche solo via chat |
+| `ItineraryCard` | Proposte nell'ordine esatto del planner, prezzi ufficiali e selezione |
+| `ItineraryDetails`, `TripDetails` | Pannello accessibile e contenuto viaggio riutilizzabile anche per il riepilogo prenotato |
+| `utils/travel.ts` | Formattazione italiana, stati e messaggi sicuri per codici strutturati |
 
-I dati creati manualmente restano nel PostgreSQL locale come normale account di
-sviluppo; il frontend non introduce cancellazione account.
+Modificati `AppLayout` (sidebar), `AppRoutes` (provider e URL della conversazione),
+`ChatPage` (benvenuto e instradamento), `api/client.ts` (deadline/cancellazione),
+`global.css`, test client/auth e questo README. Nessuna dipendenza aggiunta;
+package.json e lockfile invariati.
 
-## File e limiti della fase
+Il pannello dettaglio è una sezione nella pagina, non un dialogo modale:
+focus sul titolo all'apertura e ritorno al pulsante alla chiusura. Messaggi come
+testo React, mai HTML interpretato. Tastiera: Enter invia, Shift+Enter aggiunge
+una riga; composizione IME rispettata. Controllo di messaggi non vuoti e massimo
+8000 caratteri Unicode; validazione server autorevole.
 
-Creata l'intera struttura `frontend` sopra, inclusi i tre file test
-`src/api/client.test.ts`, `src/utils/session.test.ts`,
-`src/routes/auth-flow.test.tsx`, setup test, favicon, artwork, configurazione e lockfile.
-Fuori dal frontend è stato modificato soltanto `.gitignore` per node_modules,
-dist, coverage, cache e configurazioni locali; `.env.example` e lockfile sono inclusi.
+## Integrazione API e conversazioni
 
-Chat, itinerari, prenotazioni, upload e dashboard funzionali restano alle fasi
-successive. Non è stato aggiunto codice backend, ORM, migrazione, dataset, refresh
-token, Redux, Next.js o un ulteriore client HTTP. Nessun commit automatico.
+Tutte le chiamate riutilizzano `apiClient`, Bearer e proxy esistenti.
+
+| Endpoint relativo a `/api/v1` | Utilizzo |
+| --- | --- |
+| `POST /conversations` con `{}` | Crea il contesto, poi apre `/chat/ID` |
+| `GET /conversations?limit=20&offset=N` | Elenco paginato dell'utente |
+| `GET /conversations/ID` | Stato autorevole, preferenze, proposte e pending_booking dopo refresh/conflitti |
+| `POST /conversations/ID/messages` con `{message}` | Dialogo, selezione, annullamento e conferma |
+| `GET /itineraries/ID` | Dettaglio relazionale di una proposta salvata |
+
+Nessun user_id, prezzo, disponibilità o parametro interno fornito dal client.
+Un ID non valido nell'URL non viene inviato all'API; 404 o 422 di recupero mostrano
+un contesto non disponibile senza rivelare se appartiene a un altro utente.
+La sidebar si aggiorna dopo recupero, creazione e messaggi; ogni pagina conserva
+l'ordine del server, con ordinamento locale coerente. Non sono presenti rinomina
+ed eliminazione non supportate dal backend.
+
+**Cronologia limitata:** i singoli messaggi restano soltanto nella memoria del
+provider mentre l'interfaccia è aperta, anche passando da una conversazione
+all'altra o al placeholder prenotazioni. Refresh, chiusura pagina o logout li
+perdono. Al recupero si mostrano esclusivamente riepilogo dello stato, preferenze,
+ultima domanda, proposte, selezione o prenotazione realmente restituiti dal server.
+Non vengono ricostruiti messaggi storici fittizi. Un messaggio locale già inviato
+può restare senza risposta se si cambia conversazione durante la richiesta:
+al ritorno il GET riallinea lo stato, senza ripetere il messaggio.
+
+`requires_regeneration` nasconde le proposte precedenti; un dettaglio con stato
+superseded/unavailable/booked disabilita selezione e conferma per quell'ID nella
+vista corrente. L'invalidazione resta anche dopo recupero o risposte successive
+con gli stessi ID. Nuove proposte con nuovi ID restano selezionabili dopo una
+rigenerazione riuscita; la conferma verifica l'ID della selezione pendente.
+Gli issues del planner sono visibili anche con zero itinerari. `reused_result`
+e `presentation_fallback` hanno indicazioni dedicate. Le risposte informative
+o di errore che omettono le proposte vengono riallineate tramite GET, senza
+scartare arbitrariamente offerte ancora valide sul server.
+
+## Prezzi, date e catalogo
+
+I Decimal ricevuti restano stringhe nei DTO. La conversione Number è usata solo
+per `Intl.NumberFormat('it-IT', EUR)` nell'intervallo monetario del backend;
+nessuna somma, riapplicazione di sconti o calcolo del budget residuo. I totali
+ufficiali, incluso il residuo delle card, arrivano dal backend.
+
+Le date di calendario sono formattate con UTC esplicito, senza passare al fuso
+del browser. Per voli e attività si mantengono data, ora locale e offset UTC
+nell'ISO ricevuto: gli aeroporti possono appartenere a fusi differenti.
+
+Card e pending_booking rappresentano la proposta originale. Il dettaglio
+relazionale e il viaggio prenotato riportano prezzi snapshot, ma descrizioni e
+orari del catalogo corrente, come indicato da prices_are_snapshots e
+catalog_information_is_current. L'interfaccia segnala questa differenza; non
+presenta gli orari recuperati come uno snapshot storico. Catalogo sintetico,
+nessuna immagine esterna o servizio a pagamento introdotto.
+
+## Selezione e conferma simulata
+
+1. Seleziona itinerario invia il normale messaggio
+   `Vorrei prenotare l'itinerario ID.`. Non prenota e non riserva risorse.
+2. Il server restituisce pending_booking. Si mostra destinazione, date,
+   viaggiatori, ID e totale del suo snapshot, con chiara indicazione simulata.
+3. Solo un click esplicito su Conferma prenotazione invia **esattamente**
+   pending_booking.confirmation_message. Nessuna ricostruzione del codice,
+   conferma automatica o endpoint alternativo. Nel transcript il click ha una
+   descrizione leggibile, senza esporre il codice. Il normale composer continua
+   ad accettare messaggi conversazionali.
+4. Annulla selezione invia `Annulla la selezione` al medesimo endpoint chat.
+   Non cancella una prenotazione già confermata.
+5. Successo mostrato solo quando stato booked e booking.status confirmed
+   provengono dai campi strutturati. Seguono ID, viaggio e costi ufficiali;
+   altre azioni di prenotazione e composer disabilitati. Disponibile una nuova
+   conversazione per il viaggio successivo.
+
+La selezione pendente viene recuperata dal GET dopo refresh. Cambi di preferenze,
+prezzi, risorse, partenza o proposta vengono gestiti dai codici booking_problem
+e dal contesto server: nessuna replica delle regole transazionali nel frontend.
+
+## Errori, timeout e concorrenza
+
+Il client combina cancellazione del chiamante con un AbortController interno.
+Deadline predefinita **20 secondi**; messaggi chat **120 secondi**, configurata
+tramite `CHAT_TIMEOUT_MS` in `api/conversations.ts`. Ogni chiamata può impostare
+`timeoutMs`; il limite include lettura del corpo JSON. Timer e listener rimossi
+nel finally. Non esiste retry automatico dei POST.
+
+Cambio conversazione, uscita dalle route o logout cancellano le richieste della
+vista. Le risposte ignorano i segnali cancellati anche se arrivano comunque;
+le trascrizioni sono isolate per ID. Una creazione completata dopo che l'utente
+ha già navigato altrove aggiorna l'elenco senza cambiare la vista selezionata.
+Richieste dell'elenco superate vengono cancellate e non sovrascrivono la pagina
+corrente. Ref sincroni impediscono doppi invii e doppie conferme.
+
+- 401 autenticato: scadenza tramite lo stesso sessionStore della fase 1.
+- 404/422 di recupero: conversazione inesistente/non accessibile/non valida.
+- 422 del messaggio: errore leggibile, senza riflettere input o dettagli raw.
+- 409: distingue un corpo ChatResponse con booking_problem da HTTPException
+  detail (conflitto versione). Applica i campi pubblici strutturati e recupera
+  sempre lo stato, senza reinviare il messaggio.
+- 502/503/504, timeout o rete: nessun successo dedotto. Eventuale corpo chat
+  pubblico elaborato, poi GET per recuperare anche modifiche già persistite.
+
+**Conferma con esito incerto:** prima di abilitare qualsiasi nuovo invio viene
+completato un GET della conversazione. Se la transazione era riuscita, compare
+la prenotazione confermata. Se il GET fallisce, invio e conferma restano bloccati;
+il pulsante Recupera stato esegue soltanto un GET. Un altro tentativo di POST
+richiede sempre un'azione esplicita dopo il recupero. Abort/timeout del browser
+non garantiscono l'interruzione del lavoro già iniziato sul server.
+
+I dettagli raw di HTTPException, errori SQL e provider non vengono visualizzati.
+I codici pubblici hanno messaggi locali sicuri; i messaggi conversazionali e gli
+issues pubblici sono testo non attendibile, senza dangerouslySetInnerHTML.
+
+## Verifiche eseguite
+
+Suite frontend: **77 test**, con API simulate, incluse le regressioni auth della
+fase 1. Typecheck strict, lint senza warning, build produzione e git diff --check.
+Casi: creazione/ripresa/paginazione, messaggi, preferenze, dettaglio, ordine
+planner, selezione e testo esatto, assenza di conferme automatiche, doppio click,
+selezione recuperata, annullamento, successo strutturato, proposte obsolete,
+variazione prezzo/risorse, timeout con transazione completata, recupero fallito,
+409 versione, 422/502/503/504, 401, GET/POST tardivi, creazione durante navigazione,
+limiti input e formattazione indipendente dal fuso del browser.
+
+Verifica visiva Chrome con build e API isolate simulate: riepilogo preferenze,
+card, dettaglio, selezione senza conferma implicita e successivo successo
+strutturato; controllato anche il passaggio al layout compatto sotto 800px CSS.
+Non è un collaudo con Groq/PostgreSQL reale, né un test su dispositivo mobile.
+Il server temporaneo di verifica è stato fermato; non fa parte dell'applicazione.
+Nessun account reale creato, nessuna chiamata Groq reale o scrittura sul DB.
+
+Backend verificato invariato con hash SHA-256 dei **117 file versionati** e stato
+Git limitato al frontend. Nessuna suite backend rieseguita: la baseline precedente
+di 493 test non costituisce un nuovo risultato di questa fase.
+
+## Procedura manuale completa nel browser
+
+Questa procedura usa il backend reale e quindi, quando si inviano messaggi,
+richiede Groq configurato. La conferma usa la normale transazione simulata locale,
+con effetti sulle disponibilità sintetiche. Non è stata eseguita durante
+l'implementazione; i test automatici e la verifica visiva usano API simulate.
+
+1. Avviare PostgreSQL, backend e frontend come indicato sopra. Visitare
+   `/chat/ID` senza sessione: login; dopo l'accesso, ritorno all'URL richiesto.
+   Registrazione, login errato e logout devono mantenere il comportamento fase 1.
+2. Premere Nuova conversazione: singolo POST, URL `/chat/ID`, contesto vuoto e
+   titolo deterministico nella sidebar. Provare menu compatto, tastiera e focus.
+3. Inviare, per esempio: «Vorrei tre giorni in Italia a marzo 2027, partenza
+   MXP, due viaggiatori, budget complessivo 1000 euro, attività culturali».
+   Le date sono un esempio: usare date future coperte dal dataset locale.
+   Rispondere alle domande mancanti/ambigue e chiedere la generazione.
+4. Controllare budget complessivo/per persona, paese, mese/anno, aeroporto,
+   durata e attività. Provare Enter, Shift+Enter, messaggio vuoto, oltre 8000
+   caratteri e invii ripetuti durante l'elaborazione: un solo POST deve partire.
+5. Verificare numero/ordine delle proposte contro planning_result.itineraries,
+   date, viaggiatori, albergo, attività, prezzi e residuo. Aprire dettagli:
+   voli/orari con offset, notti, attività e costi. Chiudere e controllare il
+   ritorno del focus. Le card usano lo snapshot, i dettagli il catalogo corrente.
+6. Modificare una preferenza tramite chat: nessuna vecchia proposta invalida
+   deve risultare prenotabile; chiedere nuove proposte. Se nessun itinerario è
+   disponibile, verificare gli issues e continuare la conversazione.
+7. Selezionare un itinerario: in Network verificare POST messages con il suo
+   ID. Deve apparire il riepilogo pending, senza POST di conferma automatico.
+   Aggiornare la pagina: selezione ancora disponibile, transcript precedente
+   assente. Annullare la selezione: normale messaggio chat, nessuna prenotazione.
+8. Selezionare di nuovo e premere Conferma prenotazione. Confrontare in Network
+   il testo inviato con pending_booking.confirmation_message, identico byte per
+   byte. Verificare singolo POST, stato booked, ID prenotazione e viaggio
+   confermato soltanto dopo risposta strutturata; composer bloccato.
+9. Aggiornare di nuovo: prenotazione ripresa dal server. Creare un altro viaggio.
+   Passare tra conversazioni: messaggi locali separati, stato sempre recuperato.
+   Con più di 20 conversazioni, provare avanti/indietro e ordine aggiornamento.
+10. Durante una richiesta lenta, cambiare conversazione o uscire: nessuna
+    risposta tardiva deve alterare la vista nuova. Riaprire la precedente:
+    GET autorevole, senza reinvio automatico. Provare un ID inesistente.
+11. Per riprodurre rete/timeout in un ambiente di sviluppo, usare DevTools
+    Network offline o throttling dopo una selezione. Una conferma incerta deve
+    essere seguita da GET prima di consentire un altro invio. Se anche GET
+    fallisce, restano azioni bloccate; ripristinare rete e Recupera stato.
+    I casi 409/prezzo/stock si verificano in modo riproducibile con la suite
+    simulata: non occorre alterare manualmente dataset o disponibilità.
+12. Fermare il backend: messaggi sicuri, nessuna credenziale. Riavviare e
+    recuperare lo stato. Scadere la sessione locale o eseguire logout: ritorno
+    al login, memoria chat rimossa. `/bookings` resta un placeholder protetto.
+13. Ripetere layout e tastiera a 1280, 768 e 390px, controllando assenza di
+    overflow orizzontale, menu espandibile, dettagli e pulsanti di conferma.
+
+## Limiti della fase
+
+Nessuna dashboard completa prenotazioni, pagamento, upload, modifica/cancellazione
+delle prenotazioni confermate o cronologia persistente. Nessun cambio a backend,
+ORM, migrazioni, dataset, autenticazione o transazioni di prenotazione.
+Solo i componenti frontend usano gli endpoint già disponibili. Nessun commit automatico.

@@ -6,6 +6,8 @@ interface RequestOptions {
   body?: unknown
   authenticated?: boolean
   signal?: AbortSignal
+  timeoutMs?: number
+  decodeError?: (payload: unknown) => unknown
 }
 interface ClientOptions {
   baseUrl?: string
@@ -14,7 +16,8 @@ interface ClientOptions {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, public issues: ValidationIssue[] = []) {
+  constructor(public status: number, public issues: ValidationIssue[] = [],
+    public data?: unknown, public timedOut = false) {
     super(status === 0 ? 'Connessione non riuscita. Controlla la rete e riprova.'
       : status === 401 ? 'La sessione non è valida. Accedi di nuovo.'
       : status === 422 ? 'Controlla i dati inseriti e riprova.'
@@ -46,27 +49,38 @@ export function createApiClient({
       const headers = new Headers({ Accept: 'application/json' })
       if (options.body !== undefined) headers.set('Content-Type', 'application/json')
       if (token) headers.set('Authorization', `Bearer ${token}`)
-      let response: Response
+      const controller = new AbortController()
+      const abort = () => controller.abort()
+      options.signal?.addEventListener('abort', abort, { once: true })
+      if (options.signal?.aborted) controller.abort()
+      let timedOut = false
+      const timer = setTimeout(() => { timedOut = true; controller.abort() }, options.timeoutMs ?? 20_000)
       try {
-        response = await fetch(`${base}/${path.replace(/^\/+/, '')}`, {
-          method: options.method ?? 'GET', headers, signal: options.signal,
+        const response = await fetch(`${base}/${path.replace(/^\/+/, '')}`, {
+          method: options.method ?? 'GET', headers, signal: controller.signal,
           ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
           credentials: 'omit', cache: 'no-store',
         })
+        let payload: unknown
+        try { payload = response.status === 204 ? undefined : await response.json() }
+        catch {
+          if (response.ok) throw new ApiError(502)
+        }
+        if (!response.ok) {
+          if (response.status === 401 && token) onUnauthorized(token)
+          throw new ApiError(response.status, response.status === 422 ? validationIssues(payload) : [],
+            options.decodeError?.(payload))
+        }
+        return payload as T
       } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') throw error
+        if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        if (timedOut) throw new ApiError(0, [], undefined, true)
+        if (error instanceof ApiError || (error instanceof DOMException && error.name === 'AbortError')) throw error
         throw new ApiError(0)
+      } finally {
+        clearTimeout(timer)
+        options.signal?.removeEventListener('abort', abort)
       }
-      let payload: unknown
-      try { payload = response.status === 204 ? undefined : await response.json() }
-      catch {
-        if (response.ok) throw new ApiError(502)
-      }
-      if (!response.ok) {
-        if (response.status === 401 && token) onUnauthorized(token)
-        throw new ApiError(response.status, response.status === 422 ? validationIssues(payload) : [])
-      }
-      return payload as T
     },
   }
 }

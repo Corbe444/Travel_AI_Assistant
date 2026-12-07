@@ -160,3 +160,101 @@ h1, h2, p { margin-top: 0; }
   .workspace-footer { font-size: 7px; } .bookings-placeholder { padding: 40px 5px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; animation-iteration-count: 1 !important; } }
+
+/* Conversation workspace: same paper, green and gold as the authentication UI. */
+textarea { font: inherit; color: inherit; }
+textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.conversation-space { margin: 28px 0 16px; padding-top: 21px; overflow-y: auto; min-height: 0; }
+.new-conversation { width: 100%; margin: 16px 0 12px; min-height: 42px; font-size: 11px; }
+.conversation-space nav { display: grid; gap: 5px; }
+.conversation-space nav a { display: grid; gap: 6px; border-radius: 6px; padding: 12px; text-decoration: none; font-size: 12px; }
+.conversation-space nav a:hover, .conversation-space nav a.active { background: #e2eade; }
+.conversation-space nav a.active { box-shadow: inset 3px 0 var(--green); }
+.conversation-space nav small { max-width: none; font-size: 10px; display: flex; align-items: center; gap: 5px; }
+.conversation-space p, .sidebar-error { font-size: 11px; padding: 0 8px; overflow-wrap: anywhere; }
+.conversation-space .text-button { font-size: 10px; }
+.pagination { display: flex; align-items: center; justify-content: space-between; font-size: 11px; margin-top: 10px; }
+.chat-page { max-width: 1160px; margin: auto; }
+.chat-heading { display: flex; gap: 18px; align-items: center; justify-content: space-between; margin-bottom: 24px; flex-wrap: wrap; }
+.chat-heading .eyebrow { margin-bottom: 12px; }
+.chat-heading h1 { font-size: clamp(24px, 2.5vw, 36px); font-weight: 450; margin: 0; letter-spacing: -.8px; }
+.status-pill { display: inline-flex; background: #e9eee2; color: #435c45; border: 1px solid #d5dfce; border-radius: 30px; padding: 5px 10px; font-size: 10px; }
+.preferences-summary { padding: 22px 24px; border: 1px solid var(--line); border-radius: 10px; background: #f3f5ec; margin-bottom: 22px; }
+.preferences-summary .section-label { flex-wrap: wrap; gap: 12px; }
+.preferences-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 24px; margin: 22px 0 0; }
+.preferences-grid dt { font-size: 10px; color: var(--muted); margin-bottom: 6px; }
+.preferences-grid dd { font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.preferences-grid small { display: block; color: var(--muted); font-size: 10px; margin-top: 4px; }
+.preferences-wide { grid-column: 1 / -1; }
+.clarification { padding: 14px; background: #f4eddd; border-radius: 6px; font-size: 12px; line-height: 1.7; margin: 14px 0; }
+.context-notice { display: block; margin-bottom: 22px; }
+.context-notice p { margin: 8px 0 0; }
+.message-log { display: flex; flex-direction: column; gap: 18px; margin: 24px 0; }
+.chat-message { max-width: 88%; border: 1px solid var(--line); border-radius: 12px 12px 12px 2px; padding: 17px 20px; background: #fffefa; }
+.chat-message.user { align-self: flex-end; background: var(--green); color: #fffefa; border-color: var(--green); border-radius: 12px 12px 2px 12px; }
+.chat-message > span { display: block; font-size: 9px; font-weight: 650; letter-spacing: .7px; opacity: .8; margin-bottom: 8px; }
+.chat-message p { font-size: 13px; line-height: 1.85; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.processing { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--muted); }
+.proposal-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; flex-wrap: wrap; margin: 30px 0 18px; }
+.proposal-heading h2 { font-family: Georgia, serif; font-weight: 400; font-size: 27px; margin: 0; }
+.proposal-heading > span { font-size: 8px; letter-spacing: 1.5px; color: var(--muted); }
+.itinerary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 15px; }
+.itinerary-card { background: #fffefa; border: 1px solid #d7dfd1; border-radius: 10px; padding: 23px 20px; display: flex; flex-direction: column; min-width: 0; }
+.card-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 8px; letter-spacing: 1px; color: var(--muted); }
+.itinerary-card h3 { font-family: Georgia, serif; display: flex; gap: 8px; align-items: center; font-size: 29px; font-weight: 400; margin: 25px 0 10px; }
+.itinerary-card > p { font-size: 11px; line-height: 1.8; margin-bottom: 10px; }
+.card-travelers { display: flex; gap: 6px; align-items: center; }
+.card-hotel { margin: 14px 0 22px; padding-top: 15px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 11px; }
+.card-hotel span { color: #85602e; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.card-price { margin-top: auto; display: grid; gap: 7px; }
+.card-price > strong, .pending-price { font-size: 25px; letter-spacing: -.8px; font-weight: 550; }
+.card-price small { font-size: 10px; color: var(--muted); }
+.itinerary-card .text-button { display: flex; justify-content: space-between; padding: 16px 0; font-size: 11px; margin: 8px 0; }
+.itinerary-card .button { font-size: 12px; }
+.itinerary-detail-panel { border: 1px solid var(--line); border-radius: 10px; background: #fffefa; padding: 26px; margin-top: 24px; scroll-margin-top: 20px; }
+.detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; flex-wrap: wrap; }
+.detail-heading h2 { font-size: 22px; font-weight: 500; }
+.detail-heading h2:focus { outline: 2px solid var(--gold); outline-offset: 5px; }
+.trip-details { font-size: 12px; line-height: 1.85; }
+.trip-details h3 { font-size: 16px; font-weight: 600; }
+.trip-details h4 { margin: 7px 0; font-size: 14px; }
+.flights-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.detail-block { border-top: 1px solid var(--line); padding-top: 20px; margin-top: 20px; overflow-wrap: anywhere; }
+.night-list { padding-left: 18px; }
+.day-list { list-style: none; padding: 0; display: grid; gap: 15px; }
+.day-list li { border-left: 2px solid #d7c08f; padding: 3px 0 3px 18px; }
+.day-list li > span { color: var(--muted); font-size: 10px; }
+.day-list p { margin-bottom: 7px; }
+.cost-list { margin-bottom: 0; }
+.cost-list > div { display: flex; justify-content: space-between; gap: 18px; padding: 7px 0; }
+.cost-list dd { margin: 0; }
+.cost-total { border-top: 1px solid var(--line); margin-top: 8px; font-weight: 650; }
+.pending-booking, .booking-success { border: 1px solid #c5d5ba; background: #eaf0e4; border-radius: 12px; padding: 30px; margin: 26px 0; }
+.pending-booking h2, .booking-success h2 { font-family: Georgia, serif; font-weight: 400; font-size: 29px; margin: 14px 0; }
+.pending-booking p, .booking-success > p { font-size: 12px; line-height: 1.9; }
+.booking-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+.chat-composer { margin-top: 30px; border-top: 1px solid var(--line); padding-top: 22px; }
+.chat-composer label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 12px; }
+.chat-composer > div { display: flex; gap: 12px; align-items: flex-end; padding: 12px; border: 1px solid #c7d3c3; border-radius: 10px; background: #fffefa; }
+.chat-composer textarea { resize: vertical; min-height: 75px; max-height: 250px; width: 100%; border: 0; background: transparent; padding: 7px; font-size: 13px; line-height: 1.7; }
+.chat-composer small { display: block; margin-top: 9px; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.canvas-caption .button { margin-top: 24px; }
+.starter-suggestions { margin: 28px 0; display: flex; gap: 12px; flex-wrap: wrap; }
+.starter-suggestions h2 { width: 100%; font-size: 12px; font-weight: 500; }
+.starter-suggestions p { border: 1px solid var(--line); border-radius: 7px; padding: 14px; font-size: 11px; line-height: 1.6; margin-bottom: 0; }
+.chat-page .notice { margin-top: 12px; flex-wrap: wrap; }
+.chat-page .notice ul { padding-left: 16px; margin: 0; }
+@media (max-width: 800px) {
+  .sidebar[data-open=true] .conversation-space { display: block; max-height: 320px; margin-bottom: 0; }
+  .workspace-main:has(.chat-page) { padding: 28px 5%; }
+  .preferences-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .flights-grid { grid-template-columns: 1fr; gap: 0; }
+  .itinerary-detail-panel, .pending-booking, .booking-success { padding: 20px; }
+  .chat-message { max-width: 95%; }
+}
+@media (max-width: 420px) {
+  .preferences-summary { padding: 18px; } .preferences-grid { gap: 17px 12px; }
+  .chat-composer > div { gap: 5px; padding: 8px; } .chat-composer .button { padding: 12px; }
+  .pending-booking h2, .booking-success h2 { font-size: 25px; }
+  .booking-actions .button { width: 100%; } .chat-heading .status-pill { font-size: 9px; }
+}
