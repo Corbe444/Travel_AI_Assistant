@@ -11,6 +11,7 @@ from sqlalchemy.ext.mutable import MutableDict
 from app.database import Base
 
 if TYPE_CHECKING:
+    from .message import Message
     from .itinerary import Itinerary
     from .user import User
 
@@ -44,6 +45,7 @@ class Conversation(Base):
     )
 
     user: Mapped[User] = relationship(back_populates="conversations")
+    messages: Mapped[list[Message]] = relationship(back_populates="conversation", passive_deletes="all")
     itineraries: Mapped[list[Itinerary]] = relationship(
         back_populates="conversation", passive_deletes="all"
     )

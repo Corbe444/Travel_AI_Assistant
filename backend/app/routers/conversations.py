@@ -8,6 +8,7 @@ from app.dependencies.auth import get_current_user
 from app.dependencies.conversations import get_conversation_service
 from app.models import User
 from app.schemas.chat import ChatMessage, ChatResponse, ConversationCreate, ConversationDetail, ConversationPage
+from app.schemas.message import MessagePage
 from app.services.conversation_persistence_service import ConversationFailure, ConversationPersistenceService
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["Conversations"])
@@ -43,6 +44,17 @@ def list_conversations(user: CurrentUser, service: Service,
             responses={404: {"description": "Conversazione inesistente o non accessibile."}})
 def detail(conversation_id: ConversationId, user: CurrentUser, service: Service):
     return execute(lambda: service.get(user.id, conversation_id))
+
+
+@router.get("/{conversation_id}/messages", response_model=MessagePage, summary="Leggi lo storico della conversazione",
+    description="Ultimi 50 messaggi (limit 1–100), restituiti in ordine created_at ASC, id ASC. "
+        "Usare next_before_id come before_id per caricare la pagina precedente. "
+        "Un cursore di un'altra conversazione o inesistente restituisce 404. Nessuna chiamata LLM.",
+    responses={404: {"description": "Conversazione o cursore inesistente o non accessibile."}})
+def history(conversation_id: ConversationId, user: CurrentUser, service: Service,
+            limit: Annotated[int, Query(ge=1, le=100)] = 50,
+            before_id: Annotated[int | None, Query(ge=1, le=2_147_483_647)] = None):
+    return execute(lambda: service.history(user.id, conversation_id, limit, before_id))
 
 
 @router.post("/{conversation_id}/messages", response_model=ChatResponse, summary="Invia un messaggio",

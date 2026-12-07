@@ -7,20 +7,44 @@ import { AppRoutes } from './AppRoutes'
 import { sessionStore } from '../utils/session'
 import { CHAT_TIMEOUT_MS } from '../api/conversations'
 import { booked, conversation, pending, persisted, proposal, proposed, reply } from '../test/travel-fixtures'
-import type { ConversationDetail } from '../types/travel'
+import type { ChatResponse, ConversationDetail, PersistedMessage } from '../types/travel'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 function setup(initial: ConversationDetail = conversation(), path = '/chat/1') {
+  const histories = new Map<number, PersistedMessage[]>()
+  let nextMessageId = 1
   const state = { current: initial, send: vi.fn<(text: string, init: RequestInit) => Promise<Response>>(async (): Promise<Response> => json(reply(state.current))),
+    profile: { id: 7, name: 'Giulia Rossi', email: 'g@example.com', created_at: '2026-12-07T10:00:00Z' },
     get: vi.fn<(id: number) => Promise<Response>>(async (id): Promise<Response> => json(id === 1 ? state.current : conversation(id))),
     list: vi.fn<(offset: number) => Promise<Response>>(async (offset): Promise<Response> => json({ items: [state.current, conversation(2)], total: 2, limit: 20, offset })),
+    history: vi.fn(async (id: number, beforeId: number | null, init: RequestInit): Promise<Response> => {
+      void init
+      const all = (histories.get(id) ?? []).filter(message => beforeId === null || message.id < beforeId)
+      return json({ items: all.slice(-50), limit: 50, next_before_id: all.length > 50 ? all.at(-50)!.id : null })
+    }), histories,
     detail: vi.fn(async () => json(persisted)) }
   const fetcher = vi.fn(async (url: string, init: RequestInit = {}) => {
-    if (url.endsWith('/auth/me')) return json({ id: 7, name: 'Giulia Rossi', email: 'g@example.com', created_at: '2026-12-07T10:00:00Z' })
+    if (url.endsWith('/auth/me')) return json(state.profile)
+    if (url.endsWith('/auth/login')) return json({ access_token: 'different-user-token', expires_in: 3600, token_type: 'bearer' })
     if (url.includes('/conversations?')) return state.list(Number(new URL(url, 'http://localhost').searchParams.get('offset')))
     if (url.endsWith('/conversations') && init.method === 'POST') return json(state.current, 201)
-    if (url.endsWith('/messages')) return state.send((JSON.parse(init.body as string) as { message: string }).message, init)
+    if (/\/conversations\/\d+\/messages\?/.test(url)) {
+      const parsed = new URL(url, 'http://localhost')
+      return state.history(Number(parsed.pathname.split('/').at(-2)), parsed.searchParams.has('before_id') ? Number(parsed.searchParams.get('before_id')) : null, init)
+    }
+    if (url.endsWith('/messages')) {
+      const text = (JSON.parse(init.body as string) as { message: string }).message
+      const response = await state.send(text, init)
+      if (response.status !== 200) return response
+      const body = await response.json() as ChatResponse
+      nextMessageId = Math.max(nextMessageId, ...[...histories.values()].flat().map(message => message.id + 1))
+      const items = body.messages.length ? body.messages : (['user', 'assistant'] as const).map(role => ({
+        id: nextMessageId++, conversation_id: body.id, role, content: role === 'user' ? text : body.message, created_at: '2026-12-07T10:00:00Z',
+      }))
+      histories.set(body.id, [...(histories.get(body.id) ?? []), ...items])
+      return json({ ...body, messages: items })
+    }
     if (/\/conversations\/\d+$/.test(url)) return state.get(Number(url.split('/').at(-1)))
     if (/\/itineraries\/\d+$/.test(url)) return state.detail()
     throw new Error('Unexpected mocked route')
@@ -37,8 +61,185 @@ async function send(text: string) {
   await user.click(screen.getByRole('button', { name: 'Invia messaggio' }))
   return user
 }
+function stored(id: number, content = `Messaggio salvato ${id}`, conversationId = 1, role: PersistedMessage['role'] = 'user'): PersistedMessage {
+  return { id, conversation_id: conversationId, role, content, created_at: '2026-12-07T10:00:00Z' }
+}
 
 describe('conversations and travel chat', () => {
+  it('loads persistent history in chronological order, distinguishes roles and escapes text', async () => {
+    const { state } = setup()
+    state.history.mockResolvedValue(json({ items: [stored(3, 'Dopo'), stored(2, '<script>privato()</script>', 1, 'assistant'), stored(1, 'Prima')], limit: 50, next_before_id: null }))
+    await ready()
+    const articles = within(screen.getByRole('log')).getAllByRole('article')
+    expect(articles.map(article => article.getAttribute('data-message-id'))).toEqual(['1', '2', '3'])
+    expect(articles[0]).toHaveClass('user')
+    expect(articles[1]).toHaveClass('assistant')
+    expect(articles[1]).toHaveTextContent('<script>privato()</script>')
+    expect(screen.getByRole('log').querySelector('script')).toBeNull()
+    expect(screen.queryByText(/Nessun messaggio salvato/)).not.toBeInTheDocument()
+    expect(state.send).not.toHaveBeenCalled()
+  })
+  it('restores a committed transcript after a full chat remount', async () => {
+    const first = setup()
+    await ready(); await send('Voglio andare in Italia'); await ready()
+    const committed = first.state.histories.get(1)!
+    expect(committed).toHaveLength(2)
+    first.unmount()
+    const second = setup()
+    second.state.histories.set(1, committed)
+    await ready()
+    expect(screen.getByText('Voglio andare in Italia')).toBeVisible()
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
+    expect(second.state.send).not.toHaveBeenCalled()
+  })
+  it('loads older messages without duplicates and anchors the previous first message', async () => {
+    const scroll = vi.fn()
+    const previous = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scroll
+    try {
+      const { state } = setup()
+      state.histories.set(1, Array.from({ length: 54 }, (_, index) => stored(index + 1)))
+      await ready()
+      expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(50)
+      expect(screen.queryByText('Messaggio salvato 1')).not.toBeInTheDocument()
+      scroll.mockClear()
+      await userEvent.click(screen.getByRole('button', { name: 'Carica messaggi precedenti' }))
+      await screen.findByText('Messaggio salvato 1')
+      expect(within(screen.getByRole('log')).getAllByRole('article').map(article => Number(article.getAttribute('data-message-id'))))
+        .toEqual(Array.from({ length: 54 }, (_, index) => index + 1))
+      expect(scroll).toHaveBeenLastCalledWith({ block: 'start' })
+      expect(state.history.mock.calls[1]![1]).toBe(5)
+      expect(screen.queryByRole('button', { name: 'Carica messaggi precedenti' })).not.toBeInTheDocument()
+    } finally { Element.prototype.scrollIntoView = previous }
+  })
+  it('orders submillisecond timestamps before using IDs to break exact ties', async () => {
+    const { state } = setup()
+    state.history.mockResolvedValue(json({ items: [
+      { ...stored(2, 'Microsecondo successivo'), created_at: '2026-12-07T10:00:00.123999Z' },
+      { ...stored(3, 'Microsecondo precedente'), created_at: '2026-12-07T10:00:00.123001Z' },
+    ], limit: 50, next_before_id: null }))
+    await ready()
+    expect(within(screen.getByRole('log')).getAllByRole('article').map(article => article.getAttribute('data-message-id'))).toEqual(['3', '2'])
+  })
+  it('deduplicates persisted IDs across a successful send and recovery GET', async () => {
+    const { state } = setup(proposed())
+    state.send.mockResolvedValue(json(reply(proposed({ planning_result: null }), { message: 'Il costo ufficiale è 440 euro.' })))
+    await ready(); await send('Quanto costa?'); await ready()
+    expect(state.history).toHaveBeenCalledTimes(2)
+    expect(screen.getAllByText('Quanto costa?')).toHaveLength(1)
+    expect(screen.getAllByText('Il costo ufficiale è 440 euro.')).toHaveLength(1)
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Seleziona itinerario 1005' })).toBeEnabled()
+  })
+  it('merges a new turn with an older page that finishes concurrently', async () => {
+    const { state } = setup()
+    state.histories.set(1, Array.from({ length: 52 }, (_, index) => stored(index + 1)))
+    await ready()
+    const older = deferred<Response>()
+    state.history.mockReturnValueOnce(older.promise)
+    await userEvent.click(screen.getByRole('button', { name: 'Carica messaggi precedenti' }))
+    await send('Nuovo messaggio'); await ready()
+    await act(async () => older.resolve(json({ items: [stored(1), stored(2), stored(3)], limit: 50, next_before_id: null })))
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(54)
+    expect(screen.getAllByText('Nuovo messaggio')).toHaveLength(1)
+    expect(screen.getAllByText('Messaggio salvato 3')).toHaveLength(1)
+  })
+  it('recovers committed messages after a lost POST response without resending', async () => {
+    const { state } = setup()
+    state.send.mockImplementation(async text => {
+      state.histories.set(1, [stored(1, text), stored(2, 'Turno completato.', 1, 'assistant')])
+      throw new TypeError('PRIVATE_URL')
+    })
+    await ready(); await send('Messaggio completato'); await ready()
+    expect(screen.getAllByText('Messaggio completato')).toHaveLength(1)
+    expect(screen.getAllByText('Turno completato.')).toHaveLength(1)
+    expect(state.send).toHaveBeenCalledTimes(1)
+  })
+  it('does not present a failed user turn as saved history', async () => {
+    const { state } = setup()
+    state.send.mockResolvedValue(json(reply(conversation(), { message: 'Errore pubblico', error: { code: 'timeout', message: 'Errore pubblico' } }), 504))
+    await ready(); await send('Turno fallito'); await ready()
+    expect(within(screen.getByRole('log')).queryAllByRole('article')).toHaveLength(0)
+    expect(screen.queryByText('Turno fallito')).not.toBeInTheDocument()
+    expect(screen.getByText(/Nessun messaggio salvato/)).toBeVisible()
+  })
+  it('blocks sending until history loading succeeds and offers a safe retry', async () => {
+    const { state } = setup()
+    state.history.mockResolvedValueOnce(json({ detail: 'PRIVATE_DATABASE' }, 503))
+    await screen.findByRole('button', { name: 'Recupera stato' })
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByText(/PRIVATE_DATABASE/)).not.toBeInTheDocument()
+    state.histories.set(1, [stored(1, 'Ripristinato dal server')])
+    await userEvent.click(screen.getByRole('button', { name: 'Recupera stato' }))
+    await ready()
+    expect(screen.getByText('Ripristinato dal server')).toBeVisible()
+    expect(state.send).not.toHaveBeenCalled()
+  })
+  it('preserves visible history when loading older messages fails, then retries', async () => {
+    const { state } = setup()
+    state.histories.set(1, Array.from({ length: 52 }, (_, index) => stored(index + 1)))
+    await ready()
+    state.history.mockRejectedValueOnce(new TypeError('PRIVATE_DATABASE'))
+    await userEvent.click(screen.getByRole('button', { name: 'Carica messaggi precedenti' }))
+    expect(await screen.findByText(/Impossibile caricare i messaggi precedenti/)).toBeVisible()
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(50)
+    expect(screen.getByRole('textbox')).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Carica messaggi precedenti' }))
+    await screen.findByText('Messaggio salvato 1')
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(52)
+    expect(screen.queryByText(/Impossibile caricare i messaggi precedenti/)).not.toBeInTheDocument()
+  })
+  it('ignores history from a conversation left while its request was pending', async () => {
+    const { state } = setup()
+    const late = deferred<Response>()
+    state.history.mockReturnValueOnce(late.promise)
+    state.histories.set(2, [stored(20, 'Seconda conversazione', 2)])
+    await userEvent.click(await screen.findByRole('link', { name: /Conversazione #2/ }))
+    await ready()
+    expect(state.history.mock.calls[0]![2].signal!.aborted).toBe(true)
+    await act(async () => late.resolve(json({ items: [stored(1, 'PRIVATO_PRIMA_CHAT')], limit: 50, next_before_id: null })))
+    expect(screen.getByText('Seconda conversazione')).toBeVisible()
+    expect(screen.queryByText('PRIVATO_PRIMA_CHAT')).not.toBeInTheDocument()
+  })
+  it('clears loaded history on logout and ignores a late page after another login', async () => {
+    const { state } = setup()
+    state.histories.set(1, Array.from({ length: 52 }, (_, index) => stored(index + 1, `PRIVATO_VECCHIO_${index}`)))
+    await ready()
+    const late = deferred<Response>()
+    state.history.mockReturnValueOnce(late.promise)
+    await userEvent.click(screen.getByRole('button', { name: 'Carica messaggi precedenti' }))
+    const signal = state.history.mock.calls[1]![2].signal!
+    await userEvent.click(screen.getByRole('button', { name: 'Logout' }))
+    expect(signal.aborted).toBe(true)
+    state.profile = { ...state.profile, id: 8, name: 'Nuovo Utente', email: 'new@example.com' }
+    state.histories.set(1, [stored(90, 'Messaggio nuovo account')])
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Email'), 'new@example.com')
+    await user.type(screen.getByLabelText('Password'), 'test-password')
+    await user.click(screen.getByRole('button', { name: 'Accedi' }))
+    await ready()
+    await act(async () => late.resolve(json({ items: [stored(1, 'PRIVATO_VECCHIO_TARDIVO')], limit: 50, next_before_id: null })))
+    expect(screen.getByText('Messaggio nuovo account')).toBeVisible()
+    expect(screen.queryByText(/PRIVATO_VECCHIO/)).not.toBeInTheDocument()
+  })
+  it('keeps a booked conversation and its persisted transcript read-only', async () => {
+    const { state } = setup(booked())
+    state.histories.set(1, [stored(1, 'La mia richiesta'), stored(2, 'Prenotazione confermata.', 1, 'assistant')])
+    await screen.findByText('Prenotazione confermata.')
+    expect(screen.getByRole('textbox')).toBeDisabled()
+    expect(screen.getByText('La mia richiesta')).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Prenotazione simulata confermata' })).toBeVisible()
+    expect(state.send).not.toHaveBeenCalled()
+  })
+  it('keeps historical proposal text separate from the current selectable proposals', async () => {
+    const current = { ...proposal, itinerary_id: 1006 }
+    const { state } = setup(proposed({ planning_result: { itineraries: [current], issues: [], synthetic_catalog: true } }))
+    state.histories.set(1, [stored(1, 'Vecchia proposta itinerario 1005', 1, 'assistant')])
+    await ready()
+    expect(screen.getByText('Vecchia proposta itinerario 1005')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Seleziona itinerario 1005' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Seleziona itinerario 1006' })).toBeEnabled()
+  })
   it('creates a conversation through the existing endpoint and recovers its URL context', async () => {
     const { fetcher } = setup(conversation(), '/chat')
     await screen.findByRole('heading', { name: /Ciao, Giulia/ })
@@ -46,7 +247,7 @@ describe('conversations and travel chat', () => {
     await ready()
     expect(fetcher.mock.calls.filter(([url, init]) => url.endsWith('/conversations') && init?.method === 'POST')).toHaveLength(1)
     expect(screen.getByRole('heading', { name: 'Conversazione #1' })).toBeVisible()
-    expect(screen.getByText(/Cronologia dei messaggi non salvata/)).toBeVisible()
+    expect(screen.getByText(/Nessun messaggio salvato/)).toBeVisible()
     expect(screen.getByRole('log')).toHaveTextContent('')
   })
   it('recovers preferences, missing fields and clarifications without inventing chat history', async () => {

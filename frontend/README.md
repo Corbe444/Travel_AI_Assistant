@@ -205,21 +205,21 @@ Anteprima build: `http://127.0.0.1:4173`. Per fermare test in watch/preview: Ctr
 ## Chat: componenti e stato
 
 `ConversationsProvider` vive nel layout autenticato: conserva pagina dell'elenco,
-creazione in corso e messaggi in memoria indicizzati per ID. Si smonta al logout,
-quindi i dati della chat non passano a un altro account. Nessun messaggio,
+creazione in corso. Lo storico persistente è caricato da `ConversationChat`,
+che si smonta al cambio conversazione/logout. Nessun messaggio,
 preferenza o codice di conferma viene aggiunto a sessionStorage/localStorage.
 La strategia JWT della fase 1 rimane invariata.
 
 `ConversationChat`, montato con `key={conversationId}`, recupera sempre lo stato
-ufficiale tramite GET prima di abilitare l'invio. Gestisce messaggi, draft,
+ufficiale e lo storico tramite due GET prima di abilitare l'invio. Gestisce messaggi, draft,
 richiesta attiva, stato recuperato, metadati dell'ultima risposta e dettaglio aperto.
 Il contesto server non viene ricavato dal testo dell'assistente.
 
 | File/componente | Responsabilità |
 | --- | --- |
 | `types/travel.ts` | DTO pubblici di chat, preferenze, planner, itinerari e prenotazione |
-| `api/conversations.ts` | Cinque endpoint previsti, deadline chat, riconoscimento del corpo ChatResponse anche su errori HTTP |
-| `context/ConversationsProvider.tsx`, `conversations-context.ts`, `hooks/useConversations.ts` | Stato condiviso dell'elenco e trascrizioni locali |
+| `api/conversations.ts` | Endpoint conversazioni/storico/itinerari, deadline chat, riconoscimento del corpo ChatResponse anche su errori HTTP |
+| `context/ConversationsProvider.tsx`, `conversations-context.ts`, `hooks/useConversations.ts` | Stato condiviso dell'elenco |
 | `ConversationList` | Nuova conversazione, titoli deterministici `Conversazione #ID`, ordine aggiornamento DESC/ID DESC, badge booked e pagine da 20 |
 | `ConversationChat` | Dialogo, recupero, errori, selezione e conferma esplicita |
 | `PreferencesSummary` | Raccolta e chiarimenti, budget complessivo/per persona, anno dedotto; modifiche solo via chat |
@@ -247,6 +247,7 @@ Tutte le chiamate riutilizzano `apiClient`, Bearer e proxy esistenti.
 | `POST /conversations` con `{}` | Crea il contesto, poi apre `/chat/ID` |
 | `GET /conversations?limit=20&offset=N` | Elenco paginato dell'utente |
 | `GET /conversations/ID` | Stato autorevole, preferenze, proposte e pending_booking dopo refresh/conflitti |
+| `GET /conversations/ID/messages?limit=50&before_id=ID` | Ultimi messaggi e pagine precedenti tramite cursore |
 | `POST /conversations/ID/messages` con `{message}` | Dialogo, selezione, annullamento e conferma |
 | `GET /itineraries/ID` | Dettaglio relazionale di una proposta salvata |
 
@@ -257,14 +258,19 @@ La sidebar si aggiorna dopo recupero, creazione e messaggi; ogni pagina conserva
 l'ordine del server, con ordinamento locale coerente. Non sono presenti rinomina
 ed eliminazione non supportate dal backend.
 
-**Cronologia limitata:** i singoli messaggi restano soltanto nella memoria del
-provider mentre l'interfaccia è aperta, anche passando da una conversazione
-all'altra o alla dashboard prenotazioni. Refresh, chiusura pagina o logout li
-perdono. Al recupero si mostrano esclusivamente riepilogo dello stato, preferenze,
-ultima domanda, proposte, selezione o prenotazione realmente restituiti dal server.
-Non vengono ricostruiti messaggi storici fittizi. Un messaggio locale già inviato
-può restare senza risposta se si cambia conversazione durante la richiesta:
-al ritorno il GET riallinea lo stato, senza ripetere il messaggio.
+**Cronologia persistente:** i turni completati sono salvati dal backend e
+recuperati dopo refresh, logout/login e riavvio. La chat mostra gli ultimi 50
+messaggi, poi consente di caricare quelli precedenti mantenendo l'ancoraggio
+dello scroll. Ordinamento timestamp/ID, con precisione dei microsecondi e
+deduplicazione per ID anche tra POST, recupero e pagine concorrenti.
+La UI aggiunge soltanto messaggi confermati dal server; gli errori restano
+avvisi separati. Un POST con risposta persa viene recuperato tramite GET,
+senza reinvio automatico. Le richieste vengono annullate al cambio pagina/logout;
+le risposte tardive non possono aggiornare la nuova conversazione/sessione.
+Le vecchie conversazioni senza trascrizione mostrano uno storico vuoto reale.
+I testi passati non generano card selezionabili: le proposte dipendono solo
+dallo stato corrente. Contratto, migrazione e collaudo in
+[MESSAGE_HISTORY.md](../backend/app/services/MESSAGE_HISTORY.md).
 
 `requires_regeneration` nasconde le proposte precedenti; un dettaglio con stato
 superseded/unavailable/booked disabilita selezione e conferma per quell'ID nella
@@ -551,7 +557,7 @@ l'implementazione; i test automatici e la verifica visiva usano API simulate.
    byte. Verificare singolo POST, stato booked, ID prenotazione e viaggio
    confermato soltanto dopo risposta strutturata; composer bloccato.
 9. Aggiornare di nuovo: prenotazione ripresa dal server. Creare un altro viaggio.
-   Passare tra conversazioni: messaggi locali separati, stato sempre recuperato.
+   Passare tra conversazioni: storico e stato ricaricati dal server, senza reinvii.
    Con più di 20 conversazioni, provare avanti/indietro e ordine aggiornamento.
 10. Durante una richiesta lenta, cambiare conversazione o uscire: nessuna
     risposta tardiva deve alterare la vista nuova. Riaprire la precedente:
@@ -571,7 +577,7 @@ l'implementazione; i test automatici e la verifica visiva usano API simulate.
 
 ## Limiti della fase
 
-Nessun pagamento, upload, modifica/cancellazione delle prenotazioni confermate
-o cronologia persistente dei messaggi. Nessun cambio a backend,
-ORM, migrazioni, dataset, autenticazione o transazioni di prenotazione.
-Solo i componenti frontend usano gli endpoint già disponibili. Nessun commit automatico.
+Nessun pagamento, upload o modifica/cancellazione delle prenotazioni confermate.
+Lo storico richiede la nuova migrazione backend descritta nel documento dedicato.
+Nessuna sincronizzazione push tra client; riapertura/recupero rilegge il server.
+Nessuna nuova dipendenza o commit automatico.

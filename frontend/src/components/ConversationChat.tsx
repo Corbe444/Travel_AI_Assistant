@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { CheckCircle2, LoaderCircle, Send } from 'lucide-react'
 import { Link } from 'react-router'
 import { ApiError } from '../api/client'
@@ -7,12 +7,27 @@ import { ItineraryCard } from './ItineraryCard'
 import { ItineraryDetails, TripDetails } from './ItineraryDetails'
 import { PreferencesSummary } from './PreferencesSummary'
 import { useConversations } from '../hooks/useConversations'
-import type { ChatResponse, ConversationDetail } from '../types/travel'
+import type { ChatResponse, ConversationDetail, PersistedMessage } from '../types/travel'
 import { bookingProblemText, chatErrorText, dateOnly, money, stateLabels } from '../utils/travel'
 
+function mergeMessages(current: PersistedMessage[], incoming: PersistedMessage[]) {
+  const unique = new Map(current.map(message => [message.id, message]))
+  incoming.forEach(message => unique.set(message.id, message))
+  return [...unique.values()].sort((a, b) => {
+    // PostgreSQL has microsecond precision, beyond Date.parse's milliseconds.
+    const instant = (value: string) => BigInt(Date.parse(value)) * 1000n
+      + BigInt((value.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0').slice(3, 6))
+    const difference = instant(a.created_at) - instant(b.created_at)
+    return difference < 0n ? -1 : difference > 0n ? 1 : a.id - b.id
+  })
+}
+
 export function ConversationChat({ id }: { id: number }) {
-  const { transcripts, append, refresh, create, creating } = useConversations()
-  const messages = transcripts[id] ?? []
+  const { refresh, create, creating } = useConversations()
+  const [messages, setMessages] = useState<PersistedMessage[]>([])
+  const [beforeId, setBeforeId] = useState<number | null>(null)
+  const [olderLoading, setOlderLoading] = useState(false)
+  const [historyError, setHistoryError] = useState('')
   const [conversation, setConversation] = useState<ConversationDetail | null>(null)
   const [lastResponse, setLastResponse] = useState<ChatResponse | null>(null)
   const [draft, setDraft] = useState('')
@@ -25,17 +40,27 @@ export function ConversationChat({ id }: { id: number }) {
   // Keep known obsolete IDs blocked across replies and recovery; new IDs are independent.
   const [obsoleteIds, setObsoleteIds] = useState<Set<number>>(() => new Set())
   const request = useRef<AbortController | null>(null)
+  const olderRequest = useRef<AbortController | null>(null)
+  const scrollAnchor = useRef<number | null>(null)
+  const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const detailsTrigger = useRef<HTMLButtonElement | null>(null)
 
   const recover = useCallback(async (signal: AbortSignal) => {
+    olderRequest.current?.abort()
+    olderRequest.current = null
+    setOlderLoading(false)
+    setHistoryError('')
     setReady(false)
     setRecoveryError('')
     try {
-      const current = await conversationsApi.get(id, signal)
+      const [current, history] = await Promise.all([conversationsApi.get(id, signal), conversationsApi.history(id, signal)])
       if (signal.aborted) return
       if (current.id !== id) throw new ApiError(502)
+      if (history.items.some(message => message.conversation_id !== id)) throw new ApiError(502)
+      setMessages(mergeMessages([], history.items))
+      setBeforeId(history.next_before_id)
       setConversation(current)
       setReady(true)
       refresh()
@@ -55,9 +80,33 @@ export function ConversationChat({ id }: { id: number }) {
       if (!controller.signal.aborted) { request.current = null; setLoading(false); input.current?.focus() }
     }
     void load()
-    return () => { controller.abort(); request.current?.abort() }
+    return () => { controller.abort(); request.current?.abort(); olderRequest.current?.abort() }
   }, [recover])
-  useEffect(() => { end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }) }, [messages.length, busy, lastResponse])
+  useLayoutEffect(() => {
+    if (scrollAnchor.current !== null) {
+      log.current?.querySelector(`[data-message-id="${scrollAnchor.current}"]`)?.scrollIntoView?.({ block: 'start' })
+      scrollAnchor.current = null
+    } else end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+  }, [messages, busy])
+  async function loadOlder() {
+    if (beforeId === null || olderRequest.current || request.current) return
+    const controller = new AbortController()
+    olderRequest.current = controller
+    setOlderLoading(true)
+    setHistoryError('')
+    try {
+      const page = await conversationsApi.history(id, controller.signal, beforeId)
+      if (controller.signal.aborted) return
+      if (page.items.some(message => message.conversation_id !== id)) throw new ApiError(502)
+      scrollAnchor.current = messages[0]?.id ?? null
+      setMessages(current => mergeMessages(current, page.items))
+      setBeforeId(page.next_before_id)
+    } catch {
+      if (!controller.signal.aborted) setHistoryError('Impossibile caricare i messaggi precedenti. Riprova.')
+    } finally {
+      if (!controller.signal.aborted) { olderRequest.current = null; setOlderLoading(false) }
+    }
+  }
   const markObsolete = useCallback((itineraryId: number) => {
     setObsoleteIds(previous => new Set(previous).add(itineraryId))
   }, [])
@@ -72,11 +121,11 @@ export function ConversationChat({ id }: { id: number }) {
   function applyResponse(response: ChatResponse) {
     setConversation(response)
     setLastResponse(response)
-    append(id, { role: 'assistant', text: response.message })
+    setMessages(current => mergeMessages(current, response.messages ?? []))
     if (response.error) setError(chatErrorText[response.error.code] ?? 'Servizio temporaneamente non disponibile.')
     refresh()
   }
-  async function send(text: string, label = text) {
+  async function send(text: string) {
     if (request.current || !ready || !text.trim() || Array.from(text).length > 8000 || conversation?.state === 'booked') return
     const controller = new AbortController()
     request.current = controller
@@ -85,14 +134,13 @@ export function ConversationChat({ id }: { id: number }) {
     setLastResponse(null)
     setDetailId(null)
     setDraft('')
-    append(id, { role: 'user', text: label })
     try {
       const response = await conversationsApi.send(id, text, controller.signal)
       if (controller.signal.aborted) return
       if (response.id !== id) throw new ApiError(502)
       applyResponse(response)
       // GET recovers cached proposals sometimes omitted from a message response.
-      if (response.error || (response.state === 'itinerary_proposed' && !response.planning_result)) await recover(controller.signal)
+      if (!response.messages?.length || response.error || (response.state === 'itinerary_proposed' && !response.planning_result)) await recover(controller.signal)
     } catch (failure) {
       if (controller.signal.aborted) return
       const response = failure instanceof ApiError ? decodeChatError(failure.data) : undefined
@@ -126,10 +174,12 @@ export function ConversationChat({ id }: { id: number }) {
     {recoveryError && <div role="alert" className="notice error">{recoveryError}<button className="text-button" onClick={() => void recoverManually()} disabled={loading || busy}>Recupera stato</button></div>}
     {conversation && <>
       <PreferencesSummary conversation={conversation} />
-      {!messages.length && <div className="notice context-notice">Stato recuperato dal server. Cronologia dei messaggi non salvata: qui vedi preferenze, proposte e selezione correnti.
+      {!messages.length && <div className="notice context-notice">Nessun messaggio salvato per questa conversazione. Preferenze, proposte e selezione correnti sono recuperate dal server.
         {conversation.previous_question && <p>{conversation.previous_question}</p>}</div>}
-      <div className="message-log" role="log" aria-label="Messaggi della sessione" aria-relevant="additions" aria-live="polite">
-        {messages.map((message, index) => <article key={index} className={`chat-message ${message.role}`}><span>{message.role === 'user' ? 'Tu' : 'Travel AI'}</span><p>{message.text}</p></article>)}
+      {beforeId !== null && <button className="button secondary" disabled={olderLoading || busy || loading} onClick={() => void loadOlder()}>{olderLoading ? 'Caricamento messaggi precedenti…' : 'Carica messaggi precedenti'}</button>}
+      {historyError && <p role="alert" className="notice error">{historyError}</p>}
+      <div ref={log} className="message-log" role="log" aria-label="Storico messaggi" aria-relevant="additions" aria-live="polite">
+        {messages.map(message => <article key={message.id} data-message-id={message.id} className={`chat-message ${message.role}`}><span>{message.role === 'user' ? 'Tu' : 'Travel AI'}</span><p>{message.content}</p></article>)}
         {busy && <div role="status" className="processing"><LoaderCircle className="spin" size={17} aria-hidden="true" />L’assistente sta elaborando…</div>}<div ref={end} />
       </div>
       {error && <p role="alert" className="notice error">{error}</p>}
@@ -152,7 +202,7 @@ export function ConversationChat({ id }: { id: number }) {
         <p>Itinerario #{pending.itinerary_id} · {dateOnly(pending.proposal.start_date)} – {dateOnly(pending.proposal.end_date)} · {pending.proposal.travelers} viaggiatori</p>
         <strong className="pending-price">{money(pending.proposal.costs.total)}</strong><p>Totale ufficiale. Nessun pagamento reale. Le disponibilità saranno verificate alla conferma.</p>
         <div className="booking-actions"><button className="button primary" disabled={Boolean(locked || obsoleteIds.has(pending.itinerary_id) || conversation.requires_regeneration || conversation.state !== 'booking_in_progress')}
-          onClick={() => void send(pending.confirmation_message, 'Conferma prenotazione simulata')}>Conferma prenotazione</button>
+          onClick={() => void send(pending.confirmation_message)}>Conferma prenotazione</button>
           <button className="button secondary" disabled={Boolean(locked)} onClick={() => void send('Annulla la selezione')}>Annulla selezione</button></div>
       </section>}
       {booking?.status === 'confirmed' && booked && <section className="booking-success" aria-labelledby="booking-title">
@@ -168,7 +218,7 @@ export function ConversationChat({ id }: { id: number }) {
           aria-describedby="composer-hint" placeholder="Destinazione, date, budget… cominciamo da quello che sai."
           onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(draft) } }} />
           <button className="button primary" type="submit" disabled={Boolean(locked || !draft.trim() || Array.from(draft).length > 8000)} aria-label="Invia messaggio"><Send size={18} aria-hidden="true" /></button></div>
-        <small id="composer-hint">Enter per inviare · Shift+Enter per andare a capo · {Array.from(draft).length}/8000 caratteri. Messaggi conservati solo in memoria.</small>
+        <small id="composer-hint">Enter per inviare · Shift+Enter per andare a capo · {Array.from(draft).length}/8000 caratteri. Messaggi dei turni completati salvati nella conversazione.</small>
       </form>
     </>}
   </section>

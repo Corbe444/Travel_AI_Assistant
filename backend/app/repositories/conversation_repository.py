@@ -43,6 +43,14 @@ class ConversationRepository:
             .order_by(Conversation.updated_at.desc(), Conversation.id.desc()).limit(limit).offset(offset)).mappings()
         return [ConversationSnapshot(**row) for row in rows], total
 
+    def lock_owned(self, user_id: int, conversation_id: int) -> ConversationSnapshot | None:
+        # Deterministic clarification needs no LLM: read current state under
+        # the same row lock used by CAS, without invalidating a pending booking.
+        row = self.session.execute(select(*_COLUMNS).where(
+            Conversation.id == conversation_id, Conversation.user_id == user_id
+        ).with_for_update()).mappings().one_or_none()
+        return ConversationSnapshot(**row) if row is not None else None
+
     def replace_if_version(self, user_id: int, snapshot: ConversationSnapshot, preferences: dict,
                            state: str) -> ConversationSnapshot | None:
         # clock_timestamp is wall-clock time, unlike transaction-fixed now().

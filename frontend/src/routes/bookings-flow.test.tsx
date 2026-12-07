@@ -32,6 +32,7 @@ function setup(path = '/bookings', items = [summary()]) {
     if (url.endsWith('/auth/me')) return json(state.profile)
     if (url.endsWith('/auth/login')) return json({ access_token: 'new-test-token', expires_in: 3600, token_type: 'bearer' })
     if (url.includes('/conversations?')) return json({ items: [state.conversation], total: 1, limit: 20, offset: 0 })
+    if (url.includes('/conversations/1/messages?')) return json({ items: [], limit: 50, next_before_id: null })
     if (url.endsWith('/conversations/1/messages')) return state.send()
     if (url.endsWith('/conversations/1')) return json(state.conversation)
     if (url.includes('/bookings?')) return state.list(Number(new URL(url, 'http://localhost').searchParams.get('offset')), init)

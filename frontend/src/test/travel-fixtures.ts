@@ -40,5 +40,5 @@ export function booked(): ConversationDetail {
 }
 export function reply(context: ConversationDetail, changes: Partial<ChatResponse> = {}): ChatResponse {
   return { ...context, message: 'Ecco il tuo viaggio.', questions: [], reused_result: false, presentation_fallback: false,
-    error: null, booking_problem: null, ...changes }
+    error: null, booking_problem: null, messages: [], ...changes }
 }

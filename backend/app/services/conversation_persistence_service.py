@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.message_repository import MessageRepository
 from app.schemas.chat import (
     ChatError, ChatMessage, ChatResponse, ConversationDetail, ConversationPage,
     ConversationSummary, PublicPlanningResult, deserialize_document, serialize_state, without_cached_proposals,
@@ -39,6 +40,7 @@ class ConversationPersistenceService:
     def __init__(self, session, engine_factory):
         self.session = session
         self.repository = ConversationRepository(session)
+        self.messages = MessageRepository(session)
         self.engine_factory = engine_factory
         self.preferences = PreferenceService()
         self.itineraries = ItineraryPersistenceService(session)
@@ -136,6 +138,19 @@ class ConversationPersistenceService:
         finally:
             self.session.rollback()
 
+    def history(self, user_id, conversation_id, limit=50, before_id=None):
+        try:
+            if self.repository.get_owned(user_id, conversation_id) is None:
+                raise ConversationFailure(404, "not_found", "Conversazione non trovata.")
+            page = self.messages.page(conversation_id, limit, before_id)
+            if page is None:
+                raise ConversationFailure(404, "not_found", "Messaggio non trovato.")
+            return page
+        except SQLAlchemyError:
+            raise unavailable() from None
+        finally:
+            self.session.rollback()
+
     def message(self, user_id, conversation_id, message):
         request = ChatMessage(message=message)
         snapshot, state, identifiers = self._load(user_id, conversation_id)
@@ -154,12 +169,27 @@ class ConversationPersistenceService:
                 or (document.pending_booking is not None and request.message.strip().casefold()
                     in {"si", "sì", "confermo", "ok", "procedi"})):
             try:
-                context = self._context(snapshot, state, identifiers, pending=document.pending_booking)
-                text = (selection_message(document.pending_booking) if context.pending_booking is not None
+                saved = self.repository.lock_owned(user_id, conversation_id)
+                if saved is None:
+                    raise ConversationFailure(404, "not_found", "Conversazione non trovata.")
+                current = self._decode(saved)
+                if saved.state == "booked":
+                    if current.booking_receipt is None:
+                        raise unavailable()
+                    return self._booked_outcome(saved, current, request.message)
+                context = self._context(saved, current.conversation_state, current.itinerary_ids, pending=current.pending_booking)
+                text = (selection_message(current.pending_booking) if context.pending_booking is not None
                     else "Nessuna selezione valida: scegli una proposta e attendi il riepilogo prima di confermare.")
-                return self._outcome(context, text, problem=BookingProblem(code="confirmation_required", message=text))
-            finally:
+                outcome = self._outcome(context, text, problem=BookingProblem(code="confirmation_required", message=text))
+                self._record(outcome, request.message)
+                self.session.commit()
+                return outcome
+            except ConversationFailure:
                 self.session.rollback()
+                raise
+            except Exception:
+                self.session.rollback()
+                raise unavailable() from None
         try:
             # No persistence/auth transaction is open here; the factory owns
             # provider lifetime and the planner owns separate short sessions.
@@ -210,7 +240,10 @@ class ConversationPersistenceService:
             context = self._context(saved, new_state, identifiers, pending=pending)
             self.repository.complete_claimed(user_id, saved,
                 serialize_state(new_state, identifiers, pending_booking=pending), context.state)
+            outcome = self._response(context, response, booking_text, problem)
+            self._record(outcome, request.message)
             self.session.commit()
+            return outcome
         except ItineraryCacheConflict:
             self.session.rollback()
             raise ConversationFailure(409, "concurrent_update", "Proposte modificate. Ricaricare la conversazione.") from None
@@ -220,6 +253,9 @@ class ConversationPersistenceService:
         except Exception:
             self.session.rollback()
             raise unavailable() from None
+
+    @staticmethod
+    def _response(context, response, booking_text, problem):
         error = None
         status = 200
         if response.error is not None:
@@ -233,6 +269,13 @@ class ConversationPersistenceService:
             message=error.message if error else booking_text or response.message, questions=response.questions,
             reused_result=response.reused_result if visible_result is not None else False,
             presentation_fallback=response.presentation_fallback, error=error, booking_problem=problem), status)
+
+    def _record(self, outcome, user_content):
+        # Errors may retain safely acquired requirements, but are never a
+        # completed transcript turn. All public validation precedes commit.
+        if outcome.status == 200:
+            outcome.response.messages = self.messages.append_turn(
+                outcome.response.id, user_content, outcome.response.message)
 
     @staticmethod
     def _outcome(context, text, *, problem=None, status=200):
@@ -262,6 +305,7 @@ class ConversationPersistenceService:
                 text = (f"Prenotazione SIMULATA {context.booking.booking_id} confermata nel catalogo locale. "
                     f"Itinerario {doc.booking_receipt.itinerary_id}, totale EUR {context.booking.itinerary.total_price:.2f}.")
                 outcome = self._outcome(context, text)
+            self._record(outcome, message)
             self.session.commit()
             return outcome
         except BookingConflict:

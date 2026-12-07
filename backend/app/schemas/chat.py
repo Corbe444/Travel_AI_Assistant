@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.conversation import ConversationState, PartialPreferences, PreferenceField
 from app.schemas.itinerary import ItineraryProposal, PlanningIssue
 from app.schemas.persisted_itinerary import SavedProposal
+from app.schemas.message import MessageRead
 from app.schemas.booking import BookingDetail, BookingPreview, BookingProblem, BookingReceipt, PendingBooking
 
 ApplicationState = Literal["collecting_requirements", "generating_itinerary", "itinerary_proposed", "booking_in_progress", "booked"]
@@ -123,6 +124,7 @@ class ChatError(BaseModel):
 
 
 class ChatResponse(ConversationDetail):
+    messages: list[MessageRead] = Field(default_factory=list)
     message: str
     questions: list[str]
     reused_result: bool

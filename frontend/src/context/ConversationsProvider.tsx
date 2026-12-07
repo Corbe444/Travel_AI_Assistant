@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { conversationsApi } from '../api/conversations'
 import { ConversationsContext } from './conversations-context'
-import type { ConversationPage, LocalMessage } from '../types/travel'
+import type { ConversationPage } from '../types/travel'
 
 export function ConversationsProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
@@ -16,12 +16,8 @@ export function ConversationsProvider({ children }: { children: ReactNode }) {
   const [listError, setListError] = useState('')
   const [createError, setCreateError] = useState('')
   const [creating, setCreating] = useState(false)
-  const [transcripts, setTranscripts] = useState<Record<number, LocalMessage[]>>({})
   const creation = useRef<AbortController | null>(null)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
-  const append = useCallback((id: number, message: LocalMessage) => {
-    setTranscripts(values => ({ ...values, [id]: [...(values[id] ?? []), message] }))
-  }, [])
   useEffect(() => {
     const controller = new AbortController()
     async function load() {
@@ -63,7 +59,7 @@ export function ConversationsProvider({ children }: { children: ReactNode }) {
     }
   }
   return <ConversationsContext.Provider value={{ items: result.items, total: result.total, offset,
-    loading, creating, listError, createError, transcripts, page: setOffset, refresh, create, append }}>
+    loading, creating, listError, createError, page: setOffset, refresh, create }}>
     {children}
   </ConversationsContext.Provider>
 }

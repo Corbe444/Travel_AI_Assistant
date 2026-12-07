@@ -37,6 +37,8 @@ def persistence(*steps, result=None):
         finally:
             closed.append(True)
     service = ConversationPersistenceService(session, factory)
+    service.messages = Mock()
+    service.messages.append_turn.return_value = []
     service.itineraries = Mock()
     service.itineraries.synchronize.return_value = []
     service.repository = Mock()

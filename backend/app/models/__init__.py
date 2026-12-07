@@ -13,6 +13,7 @@ from .itinerary_activity import ItineraryActivity
 from .itinerary_flight import ItineraryFlight
 from .itinerary_hotel import ItineraryHotel
 from .user import User
+from .message import Message
 
 __all__ = [
     "Activity",
@@ -30,4 +31,5 @@ __all__ = [
     "ItineraryFlight",
     "ItineraryHotel",
     "User",
+    "Message",
 ]

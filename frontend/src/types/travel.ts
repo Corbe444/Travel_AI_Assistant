@@ -68,8 +68,10 @@ export interface ConversationDetail extends ConversationSummary {
   pending_booking: BookingPreview | null; booking: BookingDetail | null
 }
 export interface ChatResponse extends ConversationDetail {
+  messages: PersistedMessage[]
   message: string; questions: string[]; reused_result: boolean; presentation_fallback: boolean
   error: ChatError | null; booking_problem: BookingProblem | null
 }
 export interface ConversationPage { items: ConversationSummary[]; total: number; limit: number; offset: number }
-export interface LocalMessage { role: 'user' | 'assistant'; text: string }
+export interface PersistedMessage { id: number; conversation_id: number; role: 'user' | 'assistant'; content: string; created_at: string }
+export interface MessagePage { items: PersistedMessage[]; limit: number; next_before_id: number | null }

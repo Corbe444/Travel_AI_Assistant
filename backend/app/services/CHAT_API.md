@@ -2,8 +2,8 @@
 
 La Chat API coordina il `ConversationService` esistente con la tabella
 `conversations`, senza duplicare estrazione, gestione delle preferenze, planner,
-RAG o autenticazione. Non ci sono nuove tabelle, colonne, migrazioni o dipendenze.
-I messaggi completi non vengono archiviati come storico.
+RAG o autenticazione. Lo [storico persistente](MESSAGE_HISTORY.md) aggiunge la
+tabella `messages` e una migrazione incrementale, senza nuove dipendenze.
 La Chat API salva inoltre le proposte nelle quattro tabelle itinerario esistenti:
 vedere [persistenza relazionale](ITINERARY_PERSISTENCE.md) per snapshot, ciclo di
 vita, letture REST e procedura Swagger completa.
@@ -22,6 +22,7 @@ JWT / get_current_user
        -> UPDATE condizionato alla versione dello snapshot
        -> validazione / supersessione / inserimento itinerari e risorse
        -> JSONB v3 con collegamenti ordinati agli itinerary_id e selezione pendente
+       -> coppia di messaggi pubblici user/assistant del turno riuscito
        -> commit
     -> DTO pubblico
 ```
@@ -125,6 +126,7 @@ Tutte le operazioni richiedono `Authorization: Bearer <access_token>`.
 | `POST /api/v1/conversations` | 201 con `id` e contesto vuoto, stato `collecting_requirements`. Nessun body oppure `{}`; proprietà aggiuntive rifiutate. |
 | `GET /api/v1/conversations?limit=20&offset=0` | Solo conversazioni dell'utente; `items`, `total`, `limit`, `offset`. Limite 1–100, offset 0–1.000.000. |
 | `GET /api/v1/conversations/{conversation_id}` | Preferenze, contesto pubblico, informazioni mancanti/ambigue e cache compatibile per riprendere il dialogo. |
+| `GET /api/v1/conversations/{conversation_id}/messages?limit=50&before_id=ID` | Storico persistente; pagina cronologica con cursore verso i messaggi precedenti. |
 | `POST /api/v1/conversations/{conversation_id}/messages` | Elabora `{"message":"..."}`, salva atomicamente il contesto e restituisce risposta/risultato. |
 
 L'elenco è ordinato per `updated_at DESC, id DESC`: i pareggi hanno sempre ordine
@@ -140,6 +142,9 @@ segnala `requires_regeneration` se manca una cache ufficiale con requisiti compl
 La risposta del messaggio aggiunge `message`, `questions`, `reused_result`,
 `presentation_fallback` e `error` (`null` oppure codice/messaggio sanitizzati).
 Le risposte includono anche `pending_booking`, `booking` e `booking_problem`.
+`ChatResponse.messages` contiene i due messaggi persistiti con ID e timestamp
+server; è vuoto per errori e replay di conferme già completate. Le conversazioni
+booked restano in sola lettura. Dettagli e limiti in [MESSAGE_HISTORY.md](MESSAGE_HISTORY.md).
 Le proposte sono quelle ufficiali del planner, con prezzi/date/risorse verificati.
 
 `PublicPlanningResult` contiene soltanto itinerari, cause strutturate e indicatore
@@ -327,8 +332,9 @@ i due file di test sopra e questo documento.
 Modificati: `app/main.py` (router e redazione degli errori di validazione chat)
 e `app/services/CONVERSATION.md` (rimando a questo flusso).
 
-Nessuna modifica a ORM, schema, migrazioni, dataset, planner, RAG, autenticazione,
-servizio conversazionale o CLI: hash invariati su 35 file protetti.
+La successiva integrazione dello [storico](MESSAGE_HISTORY.md) estende ORM,
+repository, schemi e migrazioni. Planner, RAG, motore conversazionale e CLI
+restano invariati.
 Nessuna nuova dipendenza o commit automatico.
 Restano limiti MVP: cache senza TTL, paginazione offset non immutabile, assenza di
 idempotency key e costo delle elaborazioni scartate sui conflitti. Un client che

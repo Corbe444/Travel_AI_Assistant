@@ -3,7 +3,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.engine import Connection
 
-from app import models  # noqa: F401 - register all 15 models with Base.metadata
+from app import models  # noqa: F401 - register application models with Base.metadata
 from app.database import DATABASE_URL, Base, engine
 
 config = context.config
