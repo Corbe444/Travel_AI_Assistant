@@ -2,6 +2,7 @@ import { ArrowUpRight, CheckCircle2, MapPin, Users } from 'lucide-react'
 import { Link } from 'react-router'
 import type { BookingSummary } from '../types/travel'
 import { countryName, dateOnly, localTime, money } from '../utils/travel'
+import { ModifyBookingButton } from './ModifyBookingButton'
 
 export function BookingCard({ booking, offset }: { booking: BookingSummary; offset: number }) {
   const trip = booking.itinerary
@@ -17,5 +18,6 @@ export function BookingCard({ booking, offset }: { booking: BookingSummary; offs
     <Link className="button secondary" to={`/bookings/${booking.booking_id}`} state={{ bookingsOffset: offset }} aria-label={`Visualizza prenotazione #${booking.booking_id}`}>
       Visualizza dettagli <ArrowUpRight size={16} aria-hidden="true" />
     </Link>
+    <ModifyBookingButton booking={booking} />
   </article>
 }

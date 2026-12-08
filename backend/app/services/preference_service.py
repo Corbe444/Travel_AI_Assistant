@@ -12,7 +12,7 @@ FIELD_QUESTIONS = {
     "country": "Quale nazione vuoi visitare?",
     "month": "In quale mese vuoi partire?",
     "year": "In quale anno vuoi partire?",
-    "departure_airport": "Da quale aeroporto vuoi partire? Specifica il codice IATA.",
+    "departure_airport": "Da quale aeroporto vuoi partire? Puoi indicare il nome o il codice.",
     "duration_days": "Quanti giorni deve durare il viaggio, inclusi arrivo e partenza?",
     "travelers": "Quante persone viaggiano?",
     "budget_amount": "Qual e il budget in euro, con al massimo due decimali?",

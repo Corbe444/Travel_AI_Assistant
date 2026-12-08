@@ -9,7 +9,8 @@ from app.schemas.conversation import ConversationState, PartialPreferences, Pref
 from app.schemas.itinerary import ItineraryProposal, PlanningIssue
 from app.schemas.persisted_itinerary import SavedProposal
 from app.schemas.message import MessageRead
-from app.schemas.booking import BookingDetail, BookingPreview, BookingProblem, BookingReceipt, PendingBooking
+from app.schemas.booking import BookingDetail, BookingPreview, BookingProblem, BookingReceipt, PendingBooking, ModificationPreview
+from app.schemas.persisted_itinerary import PersistedItinerary
 
 ApplicationState = Literal["collecting_requirements", "generating_itinerary", "itinerary_proposed", "booking_in_progress", "booked"]
 
@@ -34,10 +35,33 @@ class StoredConversationV2(BaseModel):
         return values
 
 
+class BookingModification(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modification_id: str = Field(pattern=r"^[0-9a-f]{12}$")
+    booking_id: int = Field(gt=0)
+    original_itinerary: PersistedItinerary
+    original_state: ConversationState
+    original_receipt: BookingReceipt
+
+
+class ModificationRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modification_id: str
+    booking_id: int
+    original_itinerary_id: int
+    new_itinerary_id: int | None
+    original_total: str
+    new_total: str | None
+    outcome: Literal["confirmed", "cancelled"]
+    completed_at: datetime
+
+
 class StoredConversation(StoredConversationV2):
     schema_version: Literal[3]
     pending_booking: PendingBooking | None = None
     booking_receipt: BookingReceipt | None = None
+    modification: BookingModification | None = None
+    modification_history: list[ModificationRecord] = Field(default_factory=list)
 
 
 def without_cached_proposals(state):
@@ -45,9 +69,18 @@ def without_cached_proposals(state):
         "last_text_preferences": [], "last_presentation": None, "last_presentation_fallback": False})
 
 
-def serialize_state(state: ConversationState, itinerary_ids=(), *, pending_booking=None, booking_receipt=None) -> dict:
-    return StoredConversation(schema_version=3, conversation_state=state, itinerary_ids=list(itinerary_ids),
-        pending_booking=pending_booking, booking_receipt=booking_receipt).model_dump(mode="json")
+def serialize_state(state: ConversationState, itinerary_ids=(), *, pending_booking=None, booking_receipt=None,
+                    modification=None, modification_history=()) -> dict:
+    document = StoredConversation(schema_version=3, conversation_state=state, itinerary_ids=list(itinerary_ids),
+        pending_booking=pending_booking, booking_receipt=booking_receipt, modification=modification,
+        modification_history=list(modification_history))
+    # Additive v3 extension: keep legacy envelopes byte-for-byte compatible when unused.
+    exclude = set()
+    if modification is None:
+        exclude.add("modification")
+    if not modification_history:
+        exclude.add("modification_history")
+    return document.model_dump(mode="json", exclude=exclude)
 
 
 def deserialize_document(payload: dict) -> StoredConversation:
@@ -109,6 +142,7 @@ class ConversationDetail(ConversationSummary):
     requires_regeneration: bool = False
     pending_booking: BookingPreview | None = None
     booking: BookingDetail | None = None
+    modification: ModificationPreview | None = None
 
 
 class ConversationPage(BaseModel):

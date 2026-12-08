@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../context/AuthProvider'
 import { AppRoutes } from './AppRoutes'
 import { sessionStore } from '../utils/session'
-import { booked, pending } from '../test/travel-fixtures'
-import type { BookingDetail, BookingSummary } from '../types/travel'
+import { booked, pending, modifying, reply } from '../test/travel-fixtures'
+import type { BookingDetail, BookingSummary, ConversationDetail } from '../types/travel'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
@@ -22,8 +22,10 @@ function detail(id = 88, destination = 'Roma'): BookingDetail {
 function renderApp(path: string) {
   return render(<MemoryRouter initialEntries={[path]}><AuthProvider><AppRoutes /></AuthProvider></MemoryRouter>)
 }
-function setup(path = '/bookings', items = [summary()]) {
-  const state = { items, conversation: booked(), profile: { id: 7, name: 'Giulia Rossi', email: 'g@example.com', created_at: '2026-12-07T10:00:00Z' },
+function setup(path = '/bookings', items = [summary()], initial: ConversationDetail = booked()) {
+  const state = { items, conversation: initial, profile: { id: 7, name: 'Giulia Rossi', email: 'g@example.com', created_at: '2026-12-07T10:00:00Z' },
+    modify: vi.fn<(init: RequestInit) => Promise<Response>>(async (): Promise<Response> => { state.conversation = modifying(); return json(state.conversation) }),
+    cancel: vi.fn<(init: RequestInit) => Promise<Response>>(async (): Promise<Response> => { state.conversation = booked(); return json(state.conversation) }),
     list: vi.fn<(offset: number, init: RequestInit) => Promise<Response>>(async (offset): Promise<Response> => json({ items: state.items, total: state.items.length, limit: 20, offset })),
     detail: vi.fn<(id: number, init: RequestInit) => Promise<Response>>(async id => json(detail(id))),
     send: vi.fn(async () => { state.conversation = booked(); state.items = [summary()]; return json({ ...state.conversation,
@@ -35,6 +37,8 @@ function setup(path = '/bookings', items = [summary()]) {
     if (url.includes('/conversations/1/messages?')) return json({ items: [], limit: 50, next_before_id: null })
     if (url.endsWith('/conversations/1/messages')) return state.send()
     if (url.endsWith('/conversations/1')) return json(state.conversation)
+    if (url.endsWith('/bookings/88/modification/cancel')) return state.cancel(init)
+    if (url.endsWith('/bookings/88/modification')) return state.modify(init)
     if (url.includes('/bookings?')) return state.list(Number(new URL(url, 'http://localhost').searchParams.get('offset')), init)
     if (/\/bookings\/\d+$/.test(url)) return state.detail(Number(url.split('/').at(-1)), init)
     throw new Error('Unexpected mocked route')
@@ -45,6 +49,101 @@ function setup(path = '/bookings', items = [summary()]) {
 }
 
 describe('booking dashboard and details', () => {
+  it.each(['/bookings', '/bookings/88'])('starts modification from %s and navigates to the original conversation', async path => {
+    const { state } = setup(path)
+    const button = await screen.findByRole('button', { name: 'Modifica prenotazione #88' }, { timeout: 5000 })
+    fireEvent.click(button); fireEvent.click(button)
+    expect(await screen.findByRole('heading', { name: 'Il viaggio originale resta valido' })).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('textbox')).toBeEnabled())
+    expect(state.modify).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(state.modify.mock.calls[0]![0].body as string)).toEqual({ expected_itinerary_id: 1005 })
+    expect(screen.getByRole('button', { name: 'Annulla modifica' })).toBeEnabled()
+    expect(screen.getByText('Confronta il viaggio originale: Roma')).toBeVisible()
+    expect(screen.getByLabelText('Allega un’immagine')).toBeEnabled()
+  })
+  it('resumes selected modification after refresh, compares server totals and confirms the exact challenge', async () => {
+    const initial = modifying(true)
+    const { state, fetcher } = setup('/chat/1', [summary()], initial)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Conferma modifica' })).toBeEnabled())
+    expect(screen.getByText('Prezzo originale').nextSibling).toHaveTextContent('440,00')
+    expect(screen.getByText('Nuovo prezzo').nextSibling).toHaveTextContent('500,00')
+    expect(screen.getByText('Differenza').nextSibling).toHaveTextContent('60,00')
+    expect(screen.getByLabelText('Allega un’immagine')).toBeDisabled()
+    state.send.mockImplementation(async () => {
+      const current = booked()
+      current.booking = { ...current.booking!, itinerary: { ...current.booking!.itinerary, itinerary_id: 2006,
+        destination: { ...current.booking!.itinerary.destination, name: 'Firenze' }, total_price: '500.00' } }
+      state.conversation = current
+      state.items = [{ ...summary(88, 'Firenze', '500.00'), itinerary: { ...summary(88, 'Firenze', '500.00').itinerary, itinerary_id: 2006 } }]
+      return json(reply(current))
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Conferma modifica' }))
+    await screen.findByRole('heading', { name: 'Prenotazione simulata confermata' })
+    expect(screen.queryByRole('button', { name: 'Annulla modifica' })).not.toBeInTheDocument()
+    expect(state.send).toHaveBeenCalledTimes(1)
+    const sent = fetcher.mock.calls.find(([url]) => url.endsWith('/messages'))!
+    expect(JSON.parse(sent[1]!.body as string)).toEqual({ message: initial.pending_booking!.confirmation_message })
+    await userEvent.click(screen.getByRole('link', { name: 'Le mie prenotazioni' }))
+    expect(await screen.findByRole('article', { name: 'Prenotazione #88: Firenze' })).toHaveTextContent('500,00')
+  })
+  it('cancels modification, restores the booked view and disables the composer', async () => {
+    const { state } = setup('/chat/1', [summary()], modifying(true))
+    const button = await screen.findByRole('button', { name: 'Annulla modifica' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button); fireEvent.click(button)
+    await screen.findByRole('heading', { name: 'Prenotazione simulata confermata' })
+    expect(state.cancel).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(state.cancel.mock.calls[0]![0].body as string)).toEqual({ modification_id: 'aabbcc112233' })
+    expect(screen.getByRole('textbox')).toBeDisabled()
+    expect(state.send).not.toHaveBeenCalled()
+  })
+  it('recovers cancellation conflicts and never exposes backend diagnostics', async () => {
+    const { state } = setup('/chat/1', [summary()], modifying())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Annulla modifica' })).toBeEnabled())
+    state.cancel.mockImplementation(async () => { state.conversation = booked(); return json({ detail: 'PRIVATE_SQL' }, 409) })
+    await userEvent.click(screen.getByRole('button', { name: 'Annulla modifica' }))
+    await screen.findByRole('heading', { name: 'Prenotazione simulata confermata' })
+    expect(screen.queryByText('PRIVATE_SQL')).not.toBeInTheDocument()
+    expect(state.cancel).toHaveBeenCalledTimes(1)
+  })
+  it.each([409, 503])('handles modification start HTTP %s without losing the booking', async status => {
+    const { state } = setup()
+    state.modify.mockResolvedValueOnce(json({ detail: 'PRIVATE_CREDENTIALS' }, status))
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifica prenotazione #88' }))
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('PRIVATE_CREDENTIALS')
+    expect(screen.getByRole('article', { name: 'Prenotazione #88: Roma' })).toBeVisible()
+  })
+  it('aborts modification start on logout and ignores its late response', async () => {
+    const { state } = setup()
+    const late = deferred<Response>()
+    state.modify.mockReturnValue(late.promise)
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifica prenotazione #88' }))
+    const signal = state.modify.mock.calls[0]![0].signal!
+    await userEvent.click(screen.getByRole('button', { name: 'Logout' }))
+    await screen.findByRole('heading', { name: 'Bentornato, esploratore.' })
+    expect(signal.aborted).toBe(true)
+    await act(async () => late.resolve(json(modifying())))
+    expect(screen.queryByRole('heading', { name: 'Il viaggio originale resta valido' })).not.toBeInTheDocument()
+  })
+  it.each(['logout', 'dashboard'])('aborts cancellation on %s and ignores its late response', async action => {
+    const { state } = setup('/chat/1', [summary()], modifying(true))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Annulla modifica' })).toBeEnabled())
+    const late = deferred<Response>()
+    state.cancel.mockReturnValue(late.promise)
+    await userEvent.click(screen.getByRole('button', { name: 'Annulla modifica' }))
+    const signal = state.cancel.mock.calls[0]![0].signal!
+    if (action === 'logout') {
+      await userEvent.click(screen.getByRole('button', { name: 'Logout' }))
+      await screen.findByRole('heading', { name: 'Bentornato, esploratore.' })
+    } else {
+      await userEvent.click(screen.getByRole('link', { name: 'Le mie prenotazioni' }))
+      await screen.findByRole('article', { name: 'Prenotazione #88: Roma' })
+    }
+    expect(signal.aborted).toBe(true)
+    await act(async () => late.resolve(json(booked())))
+    expect(screen.queryByRole('heading', { name: 'Prenotazione simulata confermata' })).not.toBeInTheDocument()
+    expect(state.cancel).toHaveBeenCalledTimes(1)
+  })
   it('shows loading then real summary fields, confirmed prices and the API order', async () => {
     const { state, fetcher } = setup()
     const response = deferred<Response>()

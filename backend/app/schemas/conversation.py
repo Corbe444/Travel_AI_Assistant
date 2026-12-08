@@ -120,11 +120,33 @@ class ConversationState(ConversationModel):
     budget_unit_inferred: bool = False
     unresolved_fields: list[PreferenceField] = Field(default_factory=list)
     previous_question: str | None = None
+    asked_fields: list[PreferenceField] = Field(default_factory=list)
     last_planned_preferences: TravelPreferences | None = None
     last_result: PlanningResult | None = None
     last_text_preferences: list[str] = Field(default_factory=list)
     last_presentation: str | None = None
     last_presentation_fallback: bool = False
+
+
+class RecentMessage(ConversationModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class AirportOption(ConversationModel):
+    code: str
+    name: str
+    city: str
+
+
+class QuestionGroup(ConversationModel):
+    fields: list[PreferenceField]
+    text: str = Field(min_length=1, max_length=600)
+
+
+class ConversationalWording(ConversationModel):
+    acknowledgement: str = Field(max_length=400)
+    questions: list[QuestionGroup] = Field(max_length=3)
 
 
 class ExtractionContext(ConversationModel):
@@ -134,6 +156,9 @@ class ExtractionContext(ConversationModel):
     supported_categories: list[str]
     unresolved_fields: list[PreferenceField]
     activity_preferences_known: bool = False
+    recent_messages: list[RecentMessage] = Field(default_factory=list, max_length=8)
+    airports: list[AirportOption] = Field(default_factory=list)
+    asked_fields: list[PreferenceField] = Field(default_factory=list)
 
 
 class ConversationResponse(ConversationModel):

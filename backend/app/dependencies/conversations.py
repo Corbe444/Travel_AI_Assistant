@@ -11,6 +11,7 @@ from app.config import settings
 from app.database import SessionLocal, get_db
 from app.llm.groq_provider import GroqProvider
 from app.rag.factory import get_semantic_search
+from app.repositories.destination_repository import DestinationRepository
 from app.services.conversation_persistence_service import ConversationPersistenceService
 from app.services.conversation_service import ConversationService
 from app.services.itinerary_presenter import ItineraryPresenter
@@ -32,8 +33,14 @@ class ScopedItineraryService:
 
 @contextmanager
 def conversation_engine():
+    with SessionLocal() as session:
+        try:
+            airports = DestinationRepository(session).airport_catalog()
+        finally:
+            session.rollback()
     with GroqProvider.from_settings(settings) as provider:
-        yield ConversationService(provider, ScopedItineraryService(), presenter=ItineraryPresenter(provider))
+        yield ConversationService(provider, ScopedItineraryService(), presenter=ItineraryPresenter(provider),
+                                  airport_catalog=airports)
 
 
 def get_conversation_service(db: Annotated[Session, Depends(get_db)]):

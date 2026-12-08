@@ -40,3 +40,12 @@ class MessageRepository:
         more = len(rows) > limit
         items = [MessageRead.model_validate(row) for row in reversed(rows[:limit])]
         return MessagePage(items=items, limit=limit, next_before_id=items[0].id if more else None)
+
+    def recent(self, conversation_id):
+        """Detached public text, oldest first; caller has checked ownership."""
+        from app.schemas.conversation import RecentMessage
+
+        rows = self.session.execute(select(Message.role, Message.content).where(
+            Message.conversation_id == conversation_id).order_by(
+                Message.created_at.desc(), Message.id.desc()).limit(8)).all()
+        return [RecentMessage(role=row.role, content=row.content) for row in reversed(rows)]

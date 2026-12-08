@@ -3,7 +3,8 @@
 ## Ambito e architettura
 
 Ogni prenotazione è **simulata nel catalogo PostgreSQL locale**. Nessun pagamento,
-fornitore reale, cancellazione o modifica di viaggi confermati viene implementato.
+fornitore reale o cancellazione di prenotazioni viene implementato.
+La modifica dei viaggi confermati è descritta in [BOOKING_MODIFICATION.md](BOOKING_MODIFICATION.md).
 Le sole disponibilità consumate dall'applicazione sono quelle locali, dopo una
 conferma esplicita separata dalla selezione.
 
@@ -18,7 +19,7 @@ con `UNIQUE(itinerary_id)`, `itineraries` e le tre associazioni esistenti.
 | `BookingService` | Selezione, riepilogo, controllo della conferma, validazione e transizione atomica |
 | `BookingRepository` | Letture con ownership, lock ordinati, quantità aggregate, decrementi e inserimento senza commit |
 | `ItineraryPersistenceService` | Validazione esistente e ricostruzione dei prezzi snapshot |
-| `routers/bookings.py` | Soltanto letture JWT; nessun percorso alternativo di creazione |
+| `routers/bookings.py` | Letture JWT e lifecycle della modifica; conferma esclusivamente in chat |
 | `DetachedSemanticSearch` | Chiude la lettura SQL prima di embedding e accesso vettoriale |
 
 Il planner, l'algoritmo di ricerca, il RAG e la CLI non vengono riscritti.
@@ -283,7 +284,8 @@ snapshot immutabile se arrivano nuove prenotazioni fra richieste.
 
 La Chat API aggiunge `pending_booking`, `booking` e `booking_problem`; il body
 di ingresso rimane soltanto `message`. Non accetta prezzi, risorse, stato o user ID.
-Non esistono POST/PUT/DELETE per creare o modificare booking fuori dal dialogo.
+Gli endpoint di modifica avviano/annullano soltanto la procedura; il cambio del
+viaggio prenotato richiede sempre la conferma esatta nel dialogo.
 Nessun log di prompt, chiavi o credenziali viene aggiunto.
 
 ## Procedura manuale Swagger
@@ -430,8 +432,9 @@ Modificati:
 
 ## Limiti residui
 
-Prenotazioni solo simulate, senza fornitori, pagamenti, annullamenti o modifiche
-dei viaggi booked. Nessuna scadenza automatica delle selezioni e nessun inventario
+Prenotazioni solo simulate, senza fornitori, pagamenti o annullamenti dei booking.
+Per modificare un viaggio booked occorre la procedura esplicita dedicata.
+Nessuna scadenza automatica delle selezioni e nessun inventario
 riservato prima della conferma. La comprensione delle formulazioni naturali resta
 soggetta all'accuratezza del provider; i selettori non provati richiedono chiarimenti.
 I test mock non misurano qualità o latenza di Groq reale.

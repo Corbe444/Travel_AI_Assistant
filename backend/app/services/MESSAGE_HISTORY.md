@@ -4,9 +4,12 @@
 
 Lo storico contiene esclusivamente i testi pubblici realmente scambiati nei
 turni HTTP completati con successo. È separato dalle preferenze/stato JSONB v3,
-che restano la fonte applicativa del dialogo. Non viene passato al provider LLM
-né usato per ricostruire proposte, prezzi o autorizzazioni di prenotazione.
-Planner, RAG, contesto LLM, CLI e dipendenze restano invariati.
+che restano la fonte applicativa del dialogo. Gli ultimi otto messaggi persistiti
+sono passati al provider come contesto aggiuntivo non autorevole, dopo il controllo
+di proprietà e in ordine timestamp/ID. Non ricostruiscono preferenze, proposte,
+prezzi o autorizzazioni. La transazione di lettura termina prima delle chiamate
+LLM; resta attivo il controllo concorrente sulla versione JSONB. Nessuna nuova
+dipendenza o migrazione. Dettagli in [CONVERSATION.md](CONVERSATION.md).
 
 La tabella `messages` contiene:
 

@@ -3,6 +3,7 @@ import { CheckCircle2, LoaderCircle, Send } from 'lucide-react'
 import { Link } from 'react-router'
 import { ApiError } from '../api/client'
 import { conversationsApi, decodeChatError } from '../api/conversations'
+import { bookingsApi } from '../api/bookings'
 import { ItineraryCard } from './ItineraryCard'
 import { ItineraryDetails, TripDetails } from './ItineraryDetails'
 import { PreferencesSummary } from './PreferencesSummary'
@@ -20,6 +21,19 @@ function mergeMessages(current: PersistedMessage[], incoming: PersistedMessage[]
       + BigInt((value.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0').slice(3, 6))
     const difference = instant(a.created_at) - instant(b.created_at)
     return difference < 0n ? -1 : difference > 0n ? 1 : a.id - b.id
+  })
+}
+
+function additionalQuestions(response: ChatResponse | null) {
+  if (!response) return []
+  const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase('it')
+  const message = normalize(response.message)
+  const seen = new Set<string>()
+  return response.questions.filter(question => {
+    const text = normalize(question)
+    if (!text || message.includes(text) || seen.has(text)) return false
+    seen.add(text)
+    return true
   })
 }
 
@@ -47,6 +61,7 @@ export function ConversationChat({ id }: { id: number }) {
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const detailsTrigger = useRef<HTMLButtonElement | null>(null)
+  const questions = additionalQuestions(lastResponse)
 
   const recover = useCallback(async (signal: AbortSignal) => {
     olderRequest.current?.abort()
@@ -145,6 +160,15 @@ export function ConversationChat({ id }: { id: number }) {
     } catch (failure) {
       if (controller.signal.aborted) return
       const response = failure instanceof ApiError ? decodeChatError(failure.data) : undefined
+      if (failure instanceof ApiError && failure.status === 409 && response?.id === id
+        && conversation?.modification && pending?.confirmation_message === text
+        && response.modification?.modification_id === conversation.modification.modification_id
+        && response.booking_problem && ['price_changed', 'resources_unavailable', 'proposal_changed', 'departure_passed'].includes(response.booking_problem.code)) {
+        // Keep this failed batch blocked even if recovery briefly returns an old
+        // snapshot. Fresh proposal IDs remain independent and selectable.
+        const rejectedIds = [pending.itinerary_id, ...(conversation.planning_result?.itineraries.map(proposal => proposal.itinerary_id) ?? [])]
+        setObsoleteIds(previous => new Set([...previous, ...rejectedIds]))
+      }
       if (response?.id === id) applyResponse(response)
       setError(failure instanceof ApiError && failure.status === 409
         ? 'Lo stato è cambiato. Nessun messaggio reinviato: recupero della conversazione.'
@@ -158,12 +182,38 @@ export function ConversationChat({ id }: { id: number }) {
     }
   }
   function submit(event: FormEvent) { event.preventDefault(); void send(draft) }
+  async function cancelModification() {
+    const change = conversation?.modification
+    if (!change || request.current || !ready) return
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(true)
+    setError('')
+    setLastResponse(null)
+    setDetailId(null)
+    try {
+      const context = await bookingsApi.cancelModification(change.booking_id, change.modification_id, controller.signal)
+      if (controller.signal.aborted) return
+      if (context.id !== id) throw new ApiError(502)
+      setConversation(context)
+      await recover(controller.signal)
+    } catch (failure) {
+      if (controller.signal.aborted) return
+      setError(failure instanceof ApiError && failure.status === 409
+        ? 'Modifica cambiata: recupero lo stato aggiornato.'
+        : 'Esito annullamento non verificato: recupero lo stato. La prenotazione resta valida.')
+      if (!(failure instanceof ApiError && failure.status === 401)) await recover(controller.signal)
+    } finally {
+      if (!controller.signal.aborted) { request.current = null; setBusy(false) }
+    }
+  }
   const booked = conversation?.state === 'booked'
   const locked = !ready || busy || loading || booked
   const canSelect = !locked && !conversation?.requires_regeneration
     && (conversation?.state === 'itinerary_proposed' || conversation?.state === 'booking_in_progress')
   const pending = conversation?.pending_booking
   const booking = conversation?.booking
+  const modification = conversation?.modification
   const proposals = !conversation?.requires_regeneration && !booked ? conversation?.planning_result?.itineraries ?? [] : []
   const obsolete = proposals.some(proposal => obsoleteIds.has(proposal.itinerary_id))
     || Boolean(pending && obsoleteIds.has(pending.itinerary_id))
@@ -175,6 +225,18 @@ export function ConversationChat({ id }: { id: number }) {
     {recoveryError && <div role="alert" className="notice error">{recoveryError}<button className="text-button" onClick={() => void recoverManually()} disabled={loading || busy}>Recupera stato</button></div>}
     {conversation && <>
       <PreferencesSummary conversation={conversation} />
+      {modification && <section className="booking-modification" aria-labelledby="modification-title">
+        <span className="eyebrow">MODIFICA IN CORSO · PRENOTAZIONE #{modification.booking_id}</span>
+        <h2 id="modification-title">Il viaggio originale resta valido</h2>
+        <p>Modifica le preferenze in chat, genera alternative e conferma esplicitamente la sostituzione. Nessun pagamento reale.</p>
+        <details><summary>Confronta il viaggio originale: {modification.original_itinerary.destination.name}</summary>
+          <TripDetails trip={modification.original_itinerary} /></details>
+        <dl className="modification-prices"><div><dt>Prezzo originale</dt><dd>{money(modification.original_total)}</dd></div>
+          {modification.proposed_total !== null && <div><dt>Nuovo prezzo</dt><dd>{money(modification.proposed_total)}</dd></div>}
+          {modification.price_difference !== null && <div><dt>Differenza</dt><dd>{money(modification.price_difference)}</dd></div>}</dl>
+        <button className="button secondary" disabled={Boolean(locked)} onClick={() => void cancelModification()}>Annulla modifica</button>
+        <p className="subtle-note">Annullare la modifica ripristina le preferenze precedenti e conserva la prenotazione originale.</p>
+      </section>}
       {!messages.length && <div className="notice context-notice">Nessun messaggio salvato per questa conversazione. Preferenze, proposte e selezione correnti sono recuperate dal server.
         {conversation.previous_question && <p>{conversation.previous_question}</p>}</div>}
       {beforeId !== null && <button className="button secondary" disabled={olderLoading || busy || loading} onClick={() => void loadOlder()}>{olderLoading ? 'Caricamento messaggi precedenti…' : 'Carica messaggi precedenti'}</button>}
@@ -185,7 +247,7 @@ export function ConversationChat({ id }: { id: number }) {
       </div>
       {error && <p role="alert" className="notice error">{error}</p>}
       {problem && <p role="alert" className="notice error">{bookingProblemText[problem.code] ?? 'Selezione da verificare.'}</p>}
-      {lastResponse?.questions.length ? <div className="clarification"><strong>Da chiarire</strong><ul>{lastResponse.questions.map((question, index) => <li key={index}>{question}</li>)}</ul></div> : null}
+      {questions.length ? <div className="clarification"><strong>Da chiarire</strong><ul>{questions.map((question, index) => <li key={index}>{question}</li>)}</ul></div> : null}
       {lastResponse?.reused_result && <p className="subtle-note">Proposte esistenti riutilizzate dal backend.</p>}
       {lastResponse?.presentation_fallback && <p className="subtle-note">Riepilogo essenziale disponibile. I dati strutturati restano la fonte ufficiale.</p>}
       {conversation.requires_regeneration && <p className="notice">Le proposte precedenti non sono utilizzabili. Chiedi in chat di generare nuovi itinerari.</p>}
@@ -203,7 +265,7 @@ export function ConversationChat({ id }: { id: number }) {
         <p>Itinerario #{pending.itinerary_id} · {dateOnly(pending.proposal.start_date)} – {dateOnly(pending.proposal.end_date)} · {pending.proposal.travelers} viaggiatori</p>
         <strong className="pending-price">{money(pending.proposal.costs.total)}</strong><p>Totale ufficiale. Nessun pagamento reale. Le disponibilità saranno verificate alla conferma.</p>
         <div className="booking-actions"><button className="button primary" disabled={Boolean(locked || obsoleteIds.has(pending.itinerary_id) || conversation.requires_regeneration || conversation.state !== 'booking_in_progress')}
-          onClick={() => void send(pending.confirmation_message)}>Conferma prenotazione</button>
+          onClick={() => void send(pending.confirmation_message)}>{modification ? 'Conferma modifica' : 'Conferma prenotazione'}</button>
           <button className="button secondary" disabled={Boolean(locked)} onClick={() => void send('Annulla la selezione')}>Annulla selezione</button></div>
       </section>}
       {booking?.status === 'confirmed' && booked && <section className="booking-success" aria-labelledby="booking-title">

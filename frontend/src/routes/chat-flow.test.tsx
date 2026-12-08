@@ -6,7 +6,7 @@ import { AuthProvider } from '../context/AuthProvider'
 import { AppRoutes } from './AppRoutes'
 import { sessionStore } from '../utils/session'
 import { CHAT_TIMEOUT_MS } from '../api/conversations'
-import { booked, conversation, pending, persisted, proposal, proposed, reply } from '../test/travel-fixtures'
+import { booked, conversation, pending, persisted, proposal, proposed, reply, modifying } from '../test/travel-fixtures'
 import type { ChatResponse, ConversationDetail, PersistedMessage } from '../types/travel'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -70,6 +70,171 @@ function stored(id: number, content = `Messaggio salvato ${id}`, conversationId 
 }
 
 describe('conversations and travel chat', () => {
+  it('does not duplicate questions already present in the assistant message', async () => {
+    const { state } = setup()
+    await ready()
+    const question = 'Da quale aeroporto ti sarebbe più comodo partire?'
+    state.send.mockResolvedValueOnce(json(reply(state.current, {
+      message: `Partiamo dai tuoi interessi. ${question}`,
+      questions: [question, `  ${question}  `],
+    })))
+    await send('Ci piacciono i musei')
+    await ready()
+    expect(within(screen.getByRole('log')).getByText(`Partiamo dai tuoi interessi. ${question}`)).toBeVisible()
+    expect(screen.queryByText('Da chiarire')).not.toBeInTheDocument()
+  })
+
+  it('shows additional clarification questions only once when absent from the message', async () => {
+    const { state } = setup()
+    await ready()
+    const question = 'Il budget è complessivo o per persona?'
+    state.send.mockResolvedValueOnce(json(reply(state.current, {
+      message: 'Mi manca un dettaglio sul budget.', questions: [question, question],
+    })))
+    await send('Abbiamo un budget')
+    await ready()
+    expect(screen.getAllByText(question)).toHaveLength(1)
+    expect(screen.getByText('Da chiarire')).toBeVisible()
+  })
+
+  it('cancels the modification through a normal chat message and restores the original booked view', async () => {
+    const { state } = setup(modifying(true))
+    await ready()
+    expect(screen.getByRole('button', { name: 'Annulla modifica' })).toBeEnabled()
+    state.send.mockImplementationOnce(async text => {
+      expect(text).toBe('Preferisco il viaggio originale.')
+      state.current = booked()
+      return json(reply(state.current, { message: 'Modifica annullata. Prenotazione originale mantenuta.' }))
+    })
+    await send('Preferisco il viaggio originale.')
+    await screen.findByRole('heading', { name: 'Prenotazione simulata confermata' })
+    expect(screen.getByRole('heading', { name: 'Roma' })).toBeVisible()
+    expect(screen.getByRole('textbox')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Conferma modifica' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Annulla modifica' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('log')).getByText('Preferisco il viaggio originale.')).toBeVisible()
+    expect(state.send).toHaveBeenCalledTimes(1)
+  })
+  it('asks the cancellation scope, preserves the pending proposal and can cancel only its selection', async () => {
+    const { state } = setup(modifying(true))
+    await ready()
+    const question = "Vuoi annullare l'intera modifica oppure solo la selezione dell'itinerario?"
+    state.send.mockResolvedValueOnce(json(reply(state.current, { message: 'Precisa cosa vuoi annullare.', questions: [question] })))
+    await send('Annulla')
+    await ready()
+    expect(screen.getByText(question)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Conferma modifica' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Annulla modifica' })).toBeEnabled()
+    state.send.mockImplementationOnce(async text => {
+      expect(text).toBe('Annulla solo la selezione')
+      state.current = modifying()
+      return json(reply(state.current, { message: 'Selezione annullata. Modifica ancora attiva.' }))
+    })
+    await send('Annulla solo la selezione')
+    await ready()
+    expect(screen.queryByRole('button', { name: 'Conferma modifica' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Annulla modifica' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Seleziona itinerario 2006' })).toBeEnabled()
+    expect(screen.getByRole('heading', { name: 'Il viaggio originale resta valido' })).toBeVisible()
+    expect(state.send).toHaveBeenCalledTimes(2)
+  })
+  it.each(['price_changed', 'resources_unavailable', 'proposal_changed'] as const)('keeps failed modification %s invalid after recovery and remount', async code => {
+    const initial = modifying(true)
+    const invalidated: ConversationDetail = { ...initial, state: 'collecting_requirements',
+      updated_at: '2026-12-08T10:00:00Z', pending_booking: null, planning_result: null, requires_regeneration: true,
+      modification: { ...initial.modification!, proposed_total: null, price_difference: null } }
+    const { state, unmount } = setup(initial)
+    await ready()
+    state.send.mockImplementationOnce(async text => {
+      expect(text).toBe(initial.pending_booking!.confirmation_message)
+      state.current = invalidated
+      return json(reply(invalidated, { booking_problem: { code, message: 'Genera nuove proposte.' } }), 409)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Conferma modifica' }))
+    await ready()
+    expect(screen.queryByRole('button', { name: 'Conferma modifica' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Seleziona itinerario 2006' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Le proposte precedenti non sono utilizzabili/)).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Il viaggio originale resta valido' })).toBeVisible()
+    expect(state.send).toHaveBeenCalledTimes(1)
+    unmount()
+    const fresh = setup(invalidated)
+    await ready()
+    expect(screen.queryByRole('button', { name: 'Conferma modifica' })).not.toBeInTheDocument()
+    expect(fresh.state.send).not.toHaveBeenCalled()
+  })
+  it('blocks a rejected modification batch even on stale recovery, then enables only new proposal IDs and challenge', async () => {
+    const initial = modifying(true)
+    const { state } = setup(initial)
+    await ready()
+    state.send.mockResolvedValueOnce(json(reply({ ...initial, state: 'collecting_requirements',
+      pending_booking: null, planning_result: null, requires_regeneration: true,
+      modification: { ...initial.modification!, proposed_total: null, price_difference: null } },
+      { booking_problem: { code: 'price_changed', message: 'Prezzi cambiati.' } }), 409))
+    // Deliberately stale GET: the failed code must not become clickable again.
+    await userEvent.click(screen.getByRole('button', { name: 'Conferma modifica' }))
+    await ready()
+    expect(screen.getByRole('button', { name: 'Conferma modifica' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Seleziona itinerario 2006' })).toBeDisabled()
+    const generated = modifying()
+    generated.planning_result = { ...generated.planning_result!, itineraries: [
+      { ...generated.planning_result!.itineraries[0]!, itinerary_id: 3007 } ] }
+    state.send.mockImplementationOnce(async () => { state.current = generated; return json(reply(generated)) })
+    await send('Genera nuove proposte')
+    await ready()
+    expect(screen.queryByRole('button', { name: 'Conferma modifica' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Seleziona itinerario 3007' })).toBeEnabled()
+    const pending = { ...generated, state: 'booking_in_progress' as const,
+      pending_booking: { ...initial.pending_booking!, itinerary_id: 3007,
+        proposal: generated.planning_result.itineraries[0]!, confirmation_message: 'Confermo la modifica con nuovo codice 112233aabbcc.' } }
+    state.send.mockImplementationOnce(async () => { state.current = pending; return json(reply(pending)) })
+    await userEvent.click(screen.getByRole('button', { name: 'Seleziona itinerario 3007' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Conferma modifica' })).toBeEnabled())
+    expect(state.current.pending_booking!.confirmation_message).not.toBe(initial.pending_booking!.confirmation_message)
+    expect(state.send).toHaveBeenCalledTimes(3)
+  })
+  it('selects a modification alternative through chat, preserves original and confirms the server challenge', async () => {
+    const { state } = setup(modifying())
+    await ready()
+    state.send.mockImplementationOnce(async text => {
+      expect(text).toBe("Vorrei prenotare l'itinerario 2006.")
+      state.current = modifying(true)
+      return json(reply(state.current))
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Seleziona itinerario 2006' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Conferma modifica' })).toBeEnabled())
+    expect(screen.getByRole('heading', { name: 'Il viaggio originale resta valido' })).toBeVisible()
+    expect(screen.getByText('Differenza').nextSibling).toHaveTextContent('60,00')
+    const phrase = state.current.pending_booking!.confirmation_message
+    state.send.mockImplementationOnce(async text => {
+      expect(text).toBe(phrase)
+      state.current = booked()
+      return json(reply(state.current))
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Conferma modifica' }))
+    await screen.findByRole('heading', { name: 'Prenotazione simulata confermata' })
+    expect(state.send).toHaveBeenCalledTimes(2)
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(4)
+  })
+  it('recovers persisted modification and transcript on remount and allows image review', async () => {
+    const first = setup(modifying())
+    await ready()
+    await send('Vorrei aggiungere natura')
+    await ready()
+    const history = first.state.histories.get(1)!
+    first.unmount()
+    const second = setup(modifying())
+    second.state.histories.set(1, history)
+    await ready()
+    expect(screen.getByRole('heading', { name: 'Il viaggio originale resta valido' })).toBeVisible()
+    expect(screen.getByLabelText('Allega un’immagine')).toBeEnabled()
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(2)
+    expect(second.state.send).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('link', { name: /Conversazione #2/ }))
+    await ready()
+    expect(screen.queryByRole('button', { name: 'Annulla modifica' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('log')).queryAllByRole('article')).toHaveLength(0)
+  })
   it('confirms reviewed image preferences through normal chat and persists exactly one text pair', async () => {
     URL.createObjectURL = vi.fn(() => 'blob:chat-image')
     URL.revokeObjectURL = vi.fn()

@@ -38,6 +38,7 @@ def persistence(*steps, result=None):
             closed.append(True)
     service = ConversationPersistenceService(session, factory)
     service.messages = Mock()
+    service.messages.recent.return_value = []
     service.messages.append_turn.return_value = []
     service.itineraries = Mock()
     service.itineraries.synchronize.return_value = []
@@ -97,6 +98,19 @@ def test_success_closes_processing_resources_and_atomically_replaces_the_whole_j
     assert closed == [True] and result.response.updated_at > args[1].updated_at
     session.commit.assert_called_once()
     assert "last_result" not in result.response.model_dump()
+
+
+def test_owned_history_is_detached_before_engine_and_only_public_text_is_forwarded():
+    from app.schemas.conversation import RecentMessage
+
+    service, session, provider, _, _ = persistence(extraction(travelers=2))
+    history = [RecentMessage(role="user", content="Da Malpensa"), RecentMessage(role="assistant", content="In quanti?")]
+    service.messages.recent.return_value = history
+    result = service.message(7, 1, "Siamo in coppia")
+    assert result.status == 200 and result.response.preferences.travelers == 2
+    service.messages.recent.assert_called_once_with(1)
+    assert provider.calls[0][1].recent_messages == history
+    session.commit.assert_called_once()
 
 
 def test_version_conflict_rolls_back_without_retrying_provider():

@@ -4,6 +4,7 @@ import { Link, useLocation, useParams } from 'react-router'
 import { bookingsApi } from '../api/bookings'
 import { ApiError } from '../api/client'
 import { TripDetails } from '../components/ItineraryDetails'
+import { ModifyBookingButton } from '../components/ModifyBookingButton'
 import type { BookingDetail } from '../types/travel'
 import { bookingError, bookingId, bookingsOffset } from '../utils/bookings'
 import { localTime, money } from '../utils/travel'
@@ -47,6 +48,7 @@ function BookingDetailView({ id, back }: { id: number | null; back: string }) {
         <div className="booking-price"><span>Prezzo complessivo confermato</span><strong>{money(booking.itinerary.total_price)}</strong></div></div>
       <p className="notice">Prenotazione simulata. Nessun pagamento o acquisto reale. Prezzi storici conservati; descrizioni e orari dal catalogo corrente.</p>
       <div className="booking-trip"><TripDetails trip={booking.itinerary} /></div>
+      <ModifyBookingButton booking={booking} />
       <div className="booking-detail-links"><Link className="button secondary" to={back}><ArrowLeft size={16} aria-hidden="true" />Torna alla dashboard</Link>
         {conversationId !== null && <Link className="button primary" to={`/chat/${conversationId}`}><MessageSquare size={16} aria-hidden="true" />Apri conversazione associata</Link>}</div>
     </>}

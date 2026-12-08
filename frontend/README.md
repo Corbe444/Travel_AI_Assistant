@@ -506,7 +506,8 @@ di 493 test non costituisce un nuovo risultato di questa fase.
 8. Aprire `/bookings/abc`, `/bookings/0` e `/bookings/2147483648`: errore ID senza
    GET prenotazione. Provare un ID inesistente o non accessibile: 404 con
    messaggio uniforme, senza informazioni su un altro account. Nessuna azione
-   di pagamento, modifica o cancellazione deve essere presente.
+   di pagamento o cancellazione deve essere presente. La modifica di una
+   prenotazione accessibile usa la procedura esplicita documentata sotto.
 9. In DevTools mettere la rete offline o fermare il backend: messaggio sicuro e
    Riprova, senza vecchi dati presentati come aggiornati. Ripristinare la rete
    e riprovare. Per simulare precisamente 401/422/503 usare i test automatici;
@@ -580,7 +581,11 @@ l'implementazione; i test automatici e la verifica visiva usano API simulate.
 
 ## Limiti della fase
 
-Nessun pagamento o modifica/cancellazione delle prenotazioni confermate.
+Nessun pagamento o cancellazione delle prenotazioni confermate.
+Modifica disponibile tramite pulsante dedicato in dashboard/dettaglio e
+conversazione originale: viaggio attivo preservato, confronto prezzi dal server,
+conferma esatta o annullamento della procedura. Protocollo, test e checklist in
+[BOOKING_MODIFICATION.md](../backend/app/services/BOOKING_MODIFICATION.md).
 L'upload immagini è limitato a JPEG/PNG, 4 MiB, 12 megapixel e 8192 pixel per lato;
 l'originale e l'analisi temporanea non sono recuperabili dopo il refresh.
 Lo storico richiede la nuova migrazione backend descritta nel documento dedicato.

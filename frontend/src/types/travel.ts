@@ -51,6 +51,10 @@ export interface PlanningResult { itineraries: SavedProposal[]; issues: Planning
 export interface BookingPreview { itinerary_id: number; proposal: Proposal; confirmation_message: string; simulated: true }
 export interface BookingSummary { booking_id: number; status: 'confirmed'; created_at: string; itinerary: ItinerarySummary; simulated: true }
 export interface BookingDetail extends BookingSummary { itinerary: PersistedItinerary }
+export interface BookingModification {
+  modification_id: string; booking_id: number; original_itinerary: PersistedItinerary
+  original_total: Decimal; proposed_total: Decimal | null; price_difference: Decimal | null
+}
 export interface BookingPage { items: BookingSummary[]; total: number; limit: number; offset: number }
 export interface BookingProblem {
   code: 'selection_required' | 'confirmation_required' | 'proposal_changed' | 'price_changed' | 'resources_unavailable' | 'departure_passed' | 'already_booked'
@@ -66,6 +70,7 @@ export interface ConversationDetail extends ConversationSummary {
   missing_fields: PreferenceField[]; unresolved_fields: PreferenceField[]; previous_question: string | null
   planning_result: PlanningResult | null; requires_regeneration: boolean
   pending_booking: BookingPreview | null; booking: BookingDetail | null
+  modification?: BookingModification | null
 }
 export interface ChatResponse extends ConversationDetail {
   messages: PersistedMessage[]

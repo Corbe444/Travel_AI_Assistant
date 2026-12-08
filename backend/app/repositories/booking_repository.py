@@ -25,6 +25,11 @@ class BookingRepository:
     def for_conversation(self, user_id, conversation_id):
         return self.session.scalar(self.owned(user_id).where(Itinerary.conversation_id == conversation_id))
 
+    def lock_owned(self, user_id, booking_id):
+        # Always after the conversation lock, before itinerary/resource locks.
+        return self.session.scalar(select(Booking).where(Booking.id == booking_id, Booking.user_id == user_id)
+            .with_for_update().execution_options(populate_existing=True))
+
     def list_owned(self, user_id, limit, offset):
         query = self.owned(user_id)
         total = self.session.scalar(select(func.count()).select_from(query.subquery()))
@@ -43,30 +48,44 @@ class BookingRepository:
         return {row.id: row for row in self.session.scalars(select(model).where(model.id.in_(sorted(identifiers)))
             .order_by(model.id).with_for_update().execution_options(populate_existing=True))}
 
-    def lock_resources(self, itinerary):
-        # Global order, including metadata used for essential consistency checks:
-        # Flight -> HotelAvailability -> ActivityAvailability -> Hotel -> Activity
-        # -> Airport -> City -> Country. IDs ASC within each type.
-        quantities = (
-            Counter(), Counter(), Counter(),
-        )
+    @staticmethod
+    def quantities(itinerary):
+        quantities = (Counter(), Counter(), Counter())
         for item in itinerary.itinerary_flights:
             quantities[0][item.flight_id] += item.passengers
         for item in itinerary.itinerary_hotels:
             quantities[1][item.availability_id] += item.rooms
         for item in itinerary.itinerary_activities:
             quantities[2][item.availability_id] += item.participants
-        flights = self._lock(Flight, quantities[0])
-        nights = self._lock(HotelAvailability, quantities[1])
-        slots = self._lock(ActivityAvailability, quantities[2])
+        return quantities
+
+    def lock_resources(self, itinerary, original=None):
+        # Global order, including metadata used for essential consistency checks:
+        # Flight -> HotelAvailability -> ActivityAvailability -> Hotel -> Activity
+        # -> Airport -> City -> Country. IDs ASC within each type.
+        quantities = self.quantities(itinerary)
+        old = self.quantities(original) if original is not None else (Counter(), Counter(), Counter())
+        identifiers = [set(new) | set(previous) for new, previous in zip(quantities, old)]
+        flights = self._lock(Flight, identifiers[0])
+        nights = self._lock(HotelAvailability, identifiers[1])
+        slots = self._lock(ActivityAvailability, identifiers[2])
         hotels = self._lock(Hotel, {row.hotel_id for row in nights.values()})
         activities = self._lock(Activity, {row.activity_id for row in slots.values()})
         airports = self._lock(Airport, {identifier for row in flights.values()
             for identifier in (row.departure_airport_id, row.arrival_airport_id)})
-        cities = self._lock(City, {itinerary.city_id} | {row.city_id for row in
+        cities = self._lock(City, {itinerary.city_id} | ({original.city_id} if original is not None else set()) | {row.city_id for row in
             [*hotels.values(), *activities.values(), *airports.values()]})
         self._lock(Country, {row.country_id for row in cities.values()})
         return quantities, (flights, nights, slots)
+
+    def apply_delta(self, previous, requested, resources):
+        # Release/acquire only net quantities. Shared resources are updated once.
+        for old, new, rows, attribute in zip(previous, requested, resources,
+                ("available_seats", "available_rooms", "available_slots")):
+            for identifier in sorted(set(old) | set(new)):
+                row = rows[identifier]
+                setattr(row, attribute, getattr(row, attribute) + old[identifier] - new[identifier])
+        self.session.flush()
 
     def decrement(self, quantities, resources):
         # All rows already locked and all groups checked before the first write.

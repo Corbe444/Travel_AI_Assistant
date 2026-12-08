@@ -146,7 +146,8 @@ La risposta del messaggio aggiunge `message`, `questions`, `reused_result`,
 Le risposte includono anche `pending_booking`, `booking` e `booking_problem`.
 `ChatResponse.messages` contiene i due messaggi persistiti con ID e timestamp
 server; è vuoto per errori e replay di conferme già completate. Le conversazioni
-booked restano in sola lettura. Dettagli e limiti in [MESSAGE_HISTORY.md](MESSAGE_HISTORY.md).
+booked restano in sola lettura finché non viene avviata esplicitamente la
+procedura di modifica. Dettagli storico in [MESSAGE_HISTORY.md](MESSAGE_HISTORY.md).
 Le proposte sono quelle ufficiali del planner, con prezzi/date/risorse verificati.
 
 `PublicPlanningResult` contiene soltanto itinerari, cause strutturate e indicatore
@@ -177,8 +178,10 @@ lasciare nuove conversazioni bloccate indefinitamente in quello stato.
 La selezione valida salva `booking_in_progress`, senza riservare inventario.
 La conferma esatta con codice, in una richiesta successiva, ricontrolla risorse,
 prezzi e orari sotto lock e salva atomicamente `booked` e la prenotazione
-`confirmed`. Una conversazione booked non può tornare alla generazione; restituisce
-la prenotazione esistente. Righe legacy incoerenti senza ricevuta non autorizzano
+`confirmed`. Una conversazione booked restituisce la prenotazione esistente;
+può tornare alla generazione solo avviando la modalità esplicita di
+[modifica prenotazione](BOOKING_MODIFICATION.md), che mantiene attivo l'originale.
+Righe legacy incoerenti senza ricevuta non autorizzano
 operazioni di prenotazione. Tutti i dettagli sono in [BOOKING.md](BOOKING.md).
 
 ## Concorrenza e durata delle transazioni

@@ -262,4 +262,7 @@ git diff --check
 11. Verificare tastiera e layout a 1280/768/390px. Il test jsdom non sostituisce
     il collaudo visivo, la qualità multimodale o i permessi dell'account reale.
 
-Nessuna modifica di itinerari prenotati, nessuna migrazione e nessun commit.
+La modalità esplicita di [modifica prenotazione](BOOKING_MODIFICATION.md) consente
+analisi durante raccolta/proposte, conservando la prenotazione originale.
+Selezione pendente e stato booked continuano a bloccare l'analisi.
+Nessuna migrazione o commit richiesti dalla componente immagini.

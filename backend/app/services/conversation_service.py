@@ -9,7 +9,10 @@ from app.schemas.conversation import (
 from app.schemas.itinerary import PlanningResult
 from app.schemas.preferences import ACTIVITY_CATEGORIES
 from app.services.itinerary_service import ItineraryService
-from app.services.preference_service import FIELD_QUESTIONS, PreferenceService
+from app.services.preference_service import PreferenceService
+from app.services.conversation_wording import conversational_wording, information_fallback, question_groups
+from app.services.airport_resolution import resolve_airport
+from app.services.clarification_answers import asked_fields, recover_answers
 
 ERROR_MESSAGES = {
     "not_configured": "Il servizio conversazionale non e configurato. Puoi usare la generazione deterministica.",
@@ -33,13 +36,16 @@ ISSUE_MESSAGES = {
 
 
 class ConversationService:
-    def __init__(self, provider: PreferenceProvider, itinerary_service: ItineraryService, *, presenter=None):
+    def __init__(self, provider: PreferenceProvider, itinerary_service: ItineraryService, *, presenter=None,
+                 airport_catalog=None):
         self.provider = provider
         self.itineraries = itinerary_service
         self.preferences = PreferenceService()
         self.presenter = presenter
+        self.airports = airport_catalog
 
-    def respond(self, message: str, state: ConversationState | None = None, *, today: date | None = None):
+    def respond(self, message: str, state: ConversationState | None = None, *, today: date | None = None,
+                recent_messages=()):
         state = (state or ConversationState()).model_copy(deep=True)
         if not isinstance(message, str) or not message.strip() or len(message) > 8000:
             return ConversationResponse(state=state, error="invalid_message",
@@ -51,6 +57,8 @@ class ConversationService:
             current_date=today or date.today(), supported_categories=sorted(ACTIVITY_CATEGORIES),
             unresolved_fields=state.unresolved_fields,
             activity_preferences_known=state.activity_preferences_known,
+            recent_messages=list(recent_messages)[-8:], airports=self.airports or [],
+            asked_fields=asked_fields(state),
         )
         try:
             raw = self.provider.extract(message, context)
@@ -71,19 +79,34 @@ class ConversationService:
             return ConversationResponse(state=state, message="Posso aiutarti a definire preferenze e generare "
                                         "itinerari dal catalogo sintetico.")
         if extraction.intent == "information":
-            return ConversationResponse(state=state, message="Genero fino a tre proposte dal catalogo sintetico "
-                                        "con voli, albergo e attivita. La Chat API supporta prenotazioni simulate con conferma esplicita. "
-                                        "Servono nazione, mese e anno, aeroporto, durata, viaggiatori, budget e unita.")
+            intro, _ = conversational_wording(self.provider, message, context, [], fallback=information_fallback(message))
+            return ConversationResponse(state=state, message=intro)
+
+        extraction = recover_answers(state, extraction, message, airport_catalog=self.airports)
+
+        airport = extraction.values.departure_airport
+        if airport is not None and self.airports is not None and extraction.intent not in {"generate_itinerary", "regenerate_itinerary"}:
+            code = resolve_airport(airport, message, self.airports)
+            extraction = extraction.model_copy(update={
+                "values": extraction.values.model_copy(update={"departure_airport": code}),
+                "ambiguous_fields": list(dict.fromkeys(extraction.ambiguous_fields + (["departure_airport"] if code is None else []))),
+            })
 
         state, notices = self.preferences.apply(state, extraction, context.current_date, message=message)
         travel, missing = self.preferences.to_travel_preferences(state)
         if missing:
-            questions = [FIELD_QUESTIONS[field] for field in missing]
+            groups = question_groups(missing)
+            wording_context = context.model_copy(update={"preferences": state.preferences,
+                "unresolved_fields": state.unresolved_fields,
+                "activity_preferences_known": state.activity_preferences_known})
+            intro, questions = conversational_wording(self.provider, message, wording_context, groups,
+                fallback="Continuiamo da qui: mi bastano ancora alcuni dettagli per orientare la ricerca.")
             # Keep the previous cache for an unchanged request after clarification,
             # but never return proposals while current requirements are incomplete.
-            state = state.model_copy(update={"previous_question": " ".join(questions)})
+            state = state.model_copy(update={"previous_question": " ".join(questions),
+                "asked_fields": [field for group in groups for field in group.fields]})
             return ConversationResponse(state=state, questions=questions, missing_fields=missing,
-                                        message=" ".join(notices + questions))
+                                        message=" ".join(notices + [intro] + questions))
 
         semantic_text = sorted(set(state.preferences.text_preferences))
         reused = (state.last_result is not None and travel == state.last_planned_preferences
@@ -95,7 +118,7 @@ class ConversationService:
         else:
             # Drop stale proposals before any possibly failing new search.
             state = state.model_copy(update={"last_result": None, "last_planned_preferences": None,
-                                             "previous_question": None, "last_presentation": None,
+                                             "previous_question": None, "asked_fields": [], "last_presentation": None,
                                              "last_presentation_fallback": False})
             try:
                 result = (self.itineraries.generate(travel, text_preferences=tuple(semantic_text))
@@ -111,7 +134,7 @@ class ConversationService:
         if not reused and self.presenter is not None:
             presentation, presentation_fallback = self.presenter.render(result)
         state = state.model_copy(update={"previous_question": None, "last_planned_preferences": travel,
-                                         "last_result": result, "last_text_preferences": semantic_text,
+                                         "last_result": result, "last_text_preferences": semantic_text, "asked_fields": [],
                                          "last_presentation": presentation,
                                          "last_presentation_fallback": presentation_fallback})
         if result.itineraries:

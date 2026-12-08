@@ -23,6 +23,13 @@ class DestinationRepository:
     def country_id(self, iso_code: str) -> int | None:
         return self.session.scalar(select(Country.id).where(Country.iso_code == iso_code))
 
+    def airport_catalog(self):
+        from app.schemas.conversation import AirportOption
+
+        rows = self.session.execute(select(Airport.iata_code, Airport.name, City.name.label("city"))
+            .join(City, Airport.city_id == City.id).order_by(Airport.iata_code)).all()
+        return [AirportOption(code=row.iata_code, name=row.name, city=row.city) for row in rows]
+
     def airport(self, code: str) -> AirportData | None:
         airport = self.session.scalar(select(Airport).where(Airport.iata_code == code))
         if airport is None:

@@ -350,6 +350,14 @@ textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 .booking-trip { padding: 27px; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
 .booking-detail-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 25px; }
 .booking-success > .button { margin: 10px 12px 0 0; }
+.modify-booking-action { margin-top: 12px; }
+.booking-modification { border: 1px solid var(--line); border-left: 4px solid var(--green); border-radius: 12px; padding: 22px; background: #fffefa; margin: 22px 0; }
+.booking-modification h2 { font-family: Georgia, serif; font-weight: 400; font-size: 26px; margin: 12px 0; }
+.booking-modification p, .booking-modification summary { font-size: 13px; line-height: 1.8; }
+.booking-modification summary { cursor: pointer; color: var(--green); padding: 8px 0; }
+.modification-prices { display: flex; flex-wrap: wrap; gap: 18px 32px; margin: 18px 0; }
+.modification-prices dt { color: var(--muted); font-size: 12px; }
+.modification-prices dd { margin: 6px 0 0; font-size: 20px; font-weight: 600; }
 .itinerary-card h3, .card-hotel strong, .pending-booking h2 { overflow-wrap: anywhere; }
 .workspace-main:focus { outline: none; }
 @media (max-width: 800px) {

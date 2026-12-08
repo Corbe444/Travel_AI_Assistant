@@ -6,8 +6,8 @@ from groq import APIConnectionError, APIStatusError, APITimeoutError, Groq, Rate
 from pydantic import SecretStr, ValidationError
 
 from app.llm.client import PreferenceProvider, PresentationProvider, ProviderError
-from app.llm.prompts import extraction_messages, presentation_messages
-from app.schemas.conversation import ExtractionContext, PreferenceExtraction
+from app.llm.prompts import extraction_messages, presentation_messages, wording_messages
+from app.schemas.conversation import ConversationalWording, ExtractionContext, PreferenceExtraction
 from app.schemas.semantic import ItineraryPresentation
 
 
@@ -41,6 +41,10 @@ class GroqProvider(PreferenceProvider, PresentationProvider):
     def extract(self, message: str, context: ExtractionContext) -> PreferenceExtraction:
         return self._complete(extraction_messages(message, context), PreferenceExtraction,
                               "travel_preference_extraction")
+
+    def word(self, message, context, questions):
+        return self._complete(wording_messages(message, context, questions), ConversationalWording,
+                              "conversational_wording")
 
     def present(self, result):
         schema = ItineraryPresentation.model_json_schema()

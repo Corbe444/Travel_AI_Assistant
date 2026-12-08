@@ -21,6 +21,10 @@ class PreferenceProvider(ABC):
     def extract(self, message: str, context: ExtractionContext) -> PreferenceExtraction:
         """Extract explicit preferences; do not generate travel offers or answers."""
 
+    def word(self, message, context, questions):
+        """Optional style-only capability; callers provide deterministic fallback."""
+        raise NotImplementedError
+
 
 class PresentationProvider(ABC):
     @abstractmethod

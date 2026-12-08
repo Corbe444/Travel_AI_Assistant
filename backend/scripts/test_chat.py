@@ -115,14 +115,20 @@ def main() -> int:
         from app.services.conversation_service import ConversationService
         from app.services.itinerary_presenter import ItineraryPresenter
         from app.services.itinerary_service import ItineraryService
+        from sqlalchemy import text
 
         if settings.groq_api_key is None or not settings.groq_api_key.get_secret_value().strip():
             print("Groq non configurato. Imposta GROQ_API_KEY nel file .env locale.")
             return 1
         with GroqProvider.from_settings(settings) as provider, SessionLocal() as session:
-            chat_loop(ConversationService(provider,
-                ItineraryService(session, semantic_search=get_semantic_search()),
-                presenter=ItineraryPresenter(provider)), session)
+            planner = ItineraryService(session, semantic_search=get_semantic_search())
+            try:
+                session.execute(text("SET TRANSACTION READ ONLY"))
+                airports = planner.destinations.airport_catalog()
+            finally:
+                session.rollback()
+            chat_loop(ConversationService(provider, planner,
+                presenter=ItineraryPresenter(provider), airport_catalog=airports), session)
         print("Chat terminata.")
         return 0
     except (EOFError, KeyboardInterrupt):

@@ -21,7 +21,7 @@ class ImageAnalysisService:
             if snapshot is None:
                 raise ConversationFailure(404, "not_found", "Conversazione non trovata.")
             document = deserialize_document(snapshot.preferences)
-            if snapshot.state == "booked" or document.booking_receipt is not None:
+            if snapshot.state == "booked" or (document.booking_receipt is not None and document.modification is None):
                 raise ConversationFailure(409, "conversation_booked", "Conversazione prenotata: immagini non disponibili.")
             if snapshot.state == "booking_in_progress" or document.pending_booking is not None:
                 raise ConversationFailure(409, "booking_in_progress", "Annulla o completa la selezione prima di analizzare un'immagine.")

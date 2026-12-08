@@ -101,14 +101,16 @@ def selection_message(pending):
         f"Per confermare invia esattamente: {pending.confirmation_message}")
 
 
-def make_pending(proposal, *, original=None):
+def make_pending(proposal, *, original=None, modification=None):
     # Preserve the ORIGINAL proposal, including its original schedules, not a
     # detail reconstructed later from mutable catalogue metadata.
     from app.schemas.itinerary import ItineraryProposal
     return PendingBooking(itinerary_id=proposal.itinerary_id,
         proposal=original if original is not None else ItineraryProposal.model_validate(
             proposal.model_dump(exclude={"itinerary_id", "status"})),
-        confirmation_code=token_hex(6))
+        confirmation_code=token_hex(6),
+        **({"modification_id": modification.modification_id, "booking_id": modification.booking_id,
+            "original_itinerary_id": modification.original_itinerary.itinerary_id} if modification is not None else {}))
 
 
 @dataclass
@@ -139,16 +141,16 @@ class BookingService:
         rows, total = self.repository.list_owned(user_id, limit, offset)
         return BookingPage(items=[self.project(row) for row in rows], total=total, limit=limit, offset=offset)
 
-    def _check(self, selected, pending, state, quantities, resources):
+    def _check(self, selected, pending, state, quantities, resources, credits=None):
         p = pending.proposal
         preferences, missing = PreferenceService().to_travel_preferences(state)
         if missing or preferences != state.last_planned_preferences:
             return "proposal_changed"
         for requested, rows in zip(quantities, resources):
-            if set(requested) != set(rows):
+            if not set(requested).issubset(rows) or (credits is None and set(requested) != set(rows)):
                 return "resources_unavailable"
         flights, nights, activities = resources
-        if any(utc(row.departure_at) <= self.clock() for row in flights.values()):
+        if any(utc(flights[identifier].departure_at) <= self.clock() for identifier in quantities[0]):
             return "departure_passed"
         for associations, rows, key, price_field in (
             (selected.itinerary_flights, flights, "flight_id", "price"),
@@ -157,9 +159,9 @@ class BookingService:
         ):
             if any(getattr(rows[getattr(item, key)], price_field) != item.price_snapshot for item in associations):
                 return "price_changed"
-        if any(getattr(rows[identifier], attribute) < quantity
-               for requested, rows, attribute in zip(quantities, resources,
-                    ("available_seats", "available_rooms", "available_slots"))
+        if any(getattr(rows[identifier], attribute) + credit.get(identifier, 0) < quantity
+               for requested, rows, attribute, credit in zip(quantities, resources,
+                    ("available_seats", "available_rooms", "available_slots"), credits or ({}, {}, {}))
                for identifier, quantity in requested.items()):
             return "resources_unavailable"
         try:

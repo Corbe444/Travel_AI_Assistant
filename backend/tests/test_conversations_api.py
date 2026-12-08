@@ -43,6 +43,8 @@ def api(monkeypatch):
     handler = Mock(return_value=extraction())
     parallel = [False]
     presentation_hook = [None]
+    wording_hook = [None]
+    generations = []
     previous = app.dependency_overrides.copy()
 
     def database():
@@ -68,6 +70,12 @@ def api(monkeypatch):
             if isinstance(value, Exception):
                 raise value
             return value
+        def word(self, message, context, groups):
+            if not parallel[0]:
+                assert_released()
+            if wording_hook[0] is None:
+                raise NotImplementedError
+            return wording_hook[0](message, context, groups)
         def present(self, result):
             if not parallel[0]:
                 assert_released()
@@ -88,6 +96,7 @@ def api(monkeypatch):
 
     class FixedClock(ItineraryService):
         def generate(self, preferences, **kwargs):
+            generations.append(preferences)
             return super().generate(preferences, now=datetime(2026, 12, 1, tzinfo=timezone.utc), **kwargs)
 
     monkeypatch.setattr(composition.GroqProvider, "from_settings", provider_factory)
@@ -110,7 +119,8 @@ def api(monkeypatch):
                 headers.append({"Authorization": "Bearer " + logged.json()["access_token"]})
             yield TestAPI(client=client, headers=headers[0], other=headers[1], handler=handler,
                 sessions=sessions, planner_sessions=planner_sessions, providers=providers,
-                assert_released=assert_released, parallel=parallel, presentation_hook=presentation_hook, emails=emails)
+                assert_released=assert_released, parallel=parallel, presentation_hook=presentation_hook, emails=emails,
+                generations=generations, wording_hook=wording_hook)
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)
@@ -172,6 +182,106 @@ def test_idor_and_missing_resources_are_indistinguishable_and_do_not_call_provid
     assert not api.providers
 
 
+def test_llm_receives_only_last_eight_owned_persisted_messages_and_authoritative_state(api):
+    identifier = create(api)["id"]
+    foreign = create(api, api.other)["id"]
+    assert say(api, foreign, "PRIVATE_OTHER_CONVERSATION", api.other).status_code == 200
+    api.handler.return_value = extraction(country="IT")
+    assert say(api, identifier, "Prima pensavo all'Italia").status_code == 200
+    api.handler.return_value = extraction(country="ES")
+    assert say(api, identifier, "Anzi, scegliamo la Spagna").status_code == 200
+    api.handler.return_value = extraction("information")
+    for i in range(4):
+        assert say(api, identifier, f"Informazione pubblica {i}").status_code == 200
+    history = api.client.get(f"{BASE}/{identifier}/messages?limit=50", headers=api.headers).json()["items"]
+    assert len(history) == 12
+
+    def contextual(message, context):
+        api.assert_released()
+        assert context.preferences.country == "ES"
+        assert [item.model_dump() for item in context.recent_messages] == [
+            {"role": item["role"], "content": item["content"]} for item in history[-8:]]
+        assert "PRIVATE_OTHER_CONVERSATION" not in context.model_dump_json()
+        assert "Prima pensavo all'Italia" not in context.model_dump_json()
+        assert any(airport.code == "MXP" and "Malpensa" in airport.name for airport in context.airports)
+        return extraction(travelers=2)
+
+    api.handler.side_effect = contextual
+    response = say(api, identifier, "Siamo in coppia")
+    assert response.status_code == 200 and response.json()["preferences"]["country"] == "ES"
+    assert response.json()["preferences"]["travelers"] == 2
+    api.assert_released()
+
+
+def test_natural_wording_is_persisted_and_invalid_wording_falls_back_without_losing_preferences(api):
+    from app.schemas.conversation import ConversationalWording
+
+    identifier = create(api)["id"]
+    api.handler.return_value = extraction(country="IT", activity_preferences=["food"])
+
+    def wording(message, context, groups):
+        api.assert_released()
+        assert context.preferences.country == "IT"
+        assert all("country" not in group.fields for group in groups)
+        return ConversationalWording(acknowledgement="Partiamo dai tuoi interessi per la cucina.", questions=groups)
+
+    api.wording_hook[0] = wording
+    first = say(api, identifier, "Mi piacerebbe visitare l'Italia e provare la cucina locale").json()
+    assert first["message"].startswith("Partiamo dai tuoi interessi")
+    assert len(first["questions"]) <= 3
+    assert first["messages"][-1]["content"] == first["message"]
+    api.handler.return_value = extraction(travelers=2)
+    api.wording_hook[0] = lambda message, context, groups: ConversationalWording(
+        acknowledgement="PRIVATE: prenotazione confermata", questions=groups)
+    second = say(api, identifier, "Siamo in coppia").json()
+    assert second["preferences"]["travelers"] == 2 and second["error"] is None
+    assert "PRIVATE" not in second["message"] and second["message"].startswith("Continuiamo da qui:")
+    assert second["messages"][-1]["content"] == second["message"]
+    api.assert_released()
+
+
+@pytest.mark.parametrize("name,code", [("Malpensa", "MXP"), ("Fiumicino", "FCO"), ("Orio al Serio", "BGY")])
+def test_chat_accepts_common_airport_names_checked_against_postgres_catalog(api, name, code):
+    identifier = create(api)["id"]
+    api.handler.return_value = extraction(departure_airport=name)
+    response = say(api, identifier, f"Partiamo da {name}")
+    assert response.status_code == 200
+    assert response.json()["preferences"]["departure_airport"] == code
+    restored = api.client.get(f"{BASE}/{identifier}", headers=api.headers).json()
+    assert restored["preferences"]["departure_airport"] == code
+    api.assert_released()
+
+
+@pytest.mark.parametrize("answer,expected", [("3", 3), ("3 giorni", 3), ("tre giorni", 3),
+                                         ("una settimana", 7), ("3 notti", 4)])
+def test_duration_clarification_survives_legacy_jsonb_and_missing_llm_metadata(api, answer, expected):
+    identifier = create(api)["id"]
+    api.handler.return_value = extraction(**(COMPLETE | {"duration_days": None}), ambiguous=["duration_days"])
+    first = say(api, identifier, "Vorrei qualche giorno di vacanza").json()
+    assert first["unresolved_fields"] == ["duration_days"] and first["preferences"]["duration_days"] is None
+    with SessionLocal() as session:
+        row = session.get(Conversation, identifier)
+        payload = dict(row.preferences)
+        payload["conversation_state"] = dict(payload["conversation_state"])
+        assert payload["conversation_state"].pop("asked_fields") == ["duration_days"]
+        row.preferences = payload
+        session.commit()
+    # Missing value AND missing quote, with the original user transcript present.
+    api.handler.return_value = extraction()
+    response = say(api, identifier, answer)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["preferences"]["duration_days"] == expected
+    assert "duration_days" not in body["unresolved_fields"] and "duration_days" not in body["missing_fields"]
+    assert not body["questions"]
+    restored = api.client.get(f"{BASE}/{identifier}", headers=api.headers).json()
+    assert restored["preferences"]["duration_days"] == expected and not restored["unresolved_fields"]
+    with SessionLocal() as session:
+        state = session.get(Conversation, identifier).preferences["conversation_state"]
+        assert state["asked_fields"] == [] and state["previous_question"] is None
+    api.assert_released()
+
+
 def test_all_chat_routes_require_authentication(api):
     identifier = create(api)["id"]
     for method, path, body in [("post", BASE, {}), ("get", BASE, None),
@@ -224,7 +334,7 @@ def test_postgres_end_to_end_new_sessions_budget_semantics_cache_ambiguity_and_g
     resumed = api.client.get(f"{BASE}/{identifier}", headers=api.headers).json()
     assert resumed["preferences"]["text_preferences"] == ["posti tranquilli"] and resumed["planning_result"] == second["planning_result"]
     cached = say(api, identifier, "Genera gli itinerari").json()
-    assert cached["reused_result"] and len(api.planner_sessions) == 1
+    assert cached["reused_result"] and len(api.generations) == 1
     changed = say(api, identifier, "Ora siamo tre").json()
     assert not changed["reused_result"] and changed["planning_result"]["itineraries"][0]["total_budget"] == "1500.00"
     budget = say(api, identifier, "Riduco il budget a 400 euro a persona").json()
@@ -234,15 +344,15 @@ def test_postgres_end_to_end_new_sessions_budget_semantics_cache_ambiguity_and_g
     pending = say(api, identifier, "Non so quali interessi conservare").json()
     assert pending["state"] == "collecting_requirements" and pending["planning_result"] is None
     assert pending["unresolved_fields"] == ["text_preferences"]
-    before = len(api.planner_sessions)
+    before = len(api.generations)
     blocked = say(api, identifier, "Genera nuovamente").json()
-    assert blocked["unresolved_fields"] == ["text_preferences"] and len(api.planner_sessions) == before
+    assert blocked["unresolved_fields"] == ["text_preferences"] and len(api.generations) == before
     clarified = say(api, identifier, "Confermo cucina autentica").json()
     # Ambiguity superseded the old official proposals; clarification must create
     # new IDs rather than reactivate those obsolete rows.
     assert not clarified["reused_result"] and clarified["state"] == "itinerary_proposed"
     refreshed = say(api, identifier, "Genera nuovamente").json()
-    assert not refreshed["reused_result"] and len(api.planner_sessions) == before + 2
+    assert not refreshed["reused_result"] and len(api.generations) == before + 2
     booked = say(api, identifier, "Prenota tutto").json()
     assert booked["state"] == "itinerary_proposed" and booked["booking_problem"]["code"] == "selection_required"
     with SessionLocal() as session:

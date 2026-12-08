@@ -38,6 +38,17 @@ export function booked(): ConversationDetail {
   return conversation(1, { state: 'booked', missing_fields: [], booking: { booking_id: 88, status: 'confirmed',
     created_at: '2026-12-07T12:00:00Z', itinerary: { ...persisted, status: 'booked' }, simulated: true } })
 }
+export function modifying(selected = false): ConversationDetail {
+  const original = booked().booking!
+  const alternative = { ...proposal, itinerary_id: 2006, destination: { ...proposal.destination, name: 'Firenze' },
+    costs: { ...proposal.costs, total: '500.00', remaining_budget: '500.00' } }
+  return proposed({ state: selected ? 'booking_in_progress' : 'itinerary_proposed', booking: original,
+    planning_result: { itineraries: [alternative], issues: [], synthetic_catalog: true },
+    modification: { modification_id: 'aabbcc112233', booking_id: 88, original_itinerary: original.itinerary,
+      original_total: '440.00', proposed_total: selected ? '500.00' : null, price_difference: selected ? '60.00' : null },
+    pending_booking: selected ? { itinerary_id: 2006, proposal: alternative, simulated: true,
+      confirmation_message: 'Confermo la modifica aabbcc112233 della prenotazione 88, da itinerario 1005 a 2006, codice 123456abcdef.' } : null })
+}
 export function reply(context: ConversationDetail, changes: Partial<ChatResponse> = {}): ChatResponse {
   return { ...context, message: 'Ecco il tuo viaggio.', questions: [], reused_result: false, presentation_fallback: false,
     error: null, booking_problem: null, messages: [], ...changes }
