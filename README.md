@@ -157,4 +157,11 @@ I provider Groq sono simulati nei test automatici. La qualità delle risposte de
 - Il planner utilizza una ricerca euristica, senza garanzia di ottimo globale.
 - La comprensione linguistica e le quote di utilizzo dipendono dal provider AI.
 - Le immagini originali non vengono conservate.
-- L'applicazione è progettata per un'esecuzione locale, non per un ambiente di produzione.e.
+- L'applicazione è progettata per un'esecuzione locale, non per un ambiente di produzione
+
+## Sviluppi futuri
+
+- Cancellazione delle prenotazioni con ripristino delle disponibilità.
+- Integrazione con fornitori reali di voli, hotel e attività.
+- Ottimizzazione dell'algoritmo di generazione degli itinerari.
+- Miglioramento della comprensione del linguaggio naturale.
